@@ -1,0 +1,1519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="author" content="Aman Gupta">
+  <title>3D Particle Morph - Aman Gupta</title>
+
+  <!-- Three.js & GLTFLoader -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+
+  <!-- MediaPipe Hands (same reliable CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: #030408;
+      color: #f4f7ff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #webgl-container {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      touch-action: none;
+    }
+
+    /* Visually hidden but actively decoding video for MediaPipe on mobile & desktop */
+    #cam-video {
+      position: fixed;
+      top: 0; left: 0;
+      width: 1px; height: 1px;
+      opacity: 0.001;
+      pointer-events: none;
+      z-index: -1;
+    }
+
+    /* Camera + Blue Hand Skeleton Preview PiP */
+    #cam-pip {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      width: 180px;
+      height: 120px;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid rgba(0, 229, 255, 0.35);
+      background: rgba(5, 10, 20, 0.75);
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6);
+      z-index: 20;
+      display: none;
+    }
+    #cam-pip canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+    #cam-pip .pip-label {
+      position: absolute;
+      left: 8px;
+      top: 6px;
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #00e5ff;
+      background: rgba(0, 0, 0, 0.55);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    /* Top HUD */
+    #hud-top {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      z-index: 25;
+      pointer-events: none;
+    }
+    .hud-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: auto;
+      flex-wrap: wrap;
+    }
+    .pill {
+      background: rgba(10, 14, 26, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: #eef3ff;
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #00e5ff;
+      box-shadow: 0 0 10px #00e5ff;
+    }
+    .status-dot.exploding {
+      background: #ff5500;
+      box-shadow: 0 0 12px #ff5500;
+    }
+    .hud-btn {
+      background: rgba(15, 20, 36, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #eef3ff;
+      padding: 8px 13px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      transition: all 0.2s ease;
+    }
+    .hud-btn:hover {
+      background: rgba(0, 229, 255, 0.18);
+      border-color: rgba(0, 229, 255, 0.6);
+    }
+
+    /* Bottom Left Credit & Gesture Hint */
+    #hud-bottom {
+      position: fixed;
+      left: 16px;
+      bottom: 16px;
+      z-index: 25;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .gesture-status {
+      font-size: 12px;
+      color: rgba(235, 242, 255, 0.85);
+      background: rgba(10, 14, 26, 0.68);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      padding: 6px 12px;
+      border-radius: 8px;
+      backdrop-filter: blur(8px);
+      max-width: 280px;
+    }
+    .credit {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      width: fit-content;
+      font-size: 12px;
+      color: rgba(235, 245, 255, 0.88);
+      background: rgba(10, 14, 26, 0.72);
+      border: 1px solid rgba(0, 229, 255, 0.35);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      padding: 4px 10px;
+      border-radius: 999px;
+      letter-spacing: 0.03em;
+    }
+    .credit strong {
+      color: #00e5ff;
+      font-weight: 700;
+    }
+
+    /* Model Selector Bar */
+    #model-bar {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 25;
+      display: flex;
+      gap: 6px;
+      background: rgba(10, 14, 26, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 5px;
+      border-radius: 999px;
+      backdrop-filter: blur(10px);
+    }
+    .model-chip {
+      border: none;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.65);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .model-chip.active {
+      background: linear-gradient(135deg, #00d4ff, #7b2fff);
+      color: #ffffff;
+      box-shadow: 0 0 14px rgba(0, 212, 255, 0.4);
+    }
+
+    /* Fullscreen Instructions Page Overlay */
+    #instructions-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: radial-gradient(circle at top, rgba(16, 26, 52, 0.94), rgba(3, 4, 10, 0.98));
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      overflow-y: auto;
+      touch-action: pan-y;
+      -webkit-overflow-scrolling: touch;
+      transition: opacity 0.35s ease, visibility 0.35s ease;
+    }
+    #instructions-overlay.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .card {
+      width: 100%;
+      max-width: 640px;
+      background: rgba(12, 16, 30, 0.9);
+      border: 1px solid rgba(0, 229, 255, 0.25);
+      border-radius: 20px;
+      padding: 28px 26px;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7), 0 0 40px rgba(0, 212, 255, 0.08);
+      max-height: 92vh;
+      overflow-y: auto;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #00e5ff;
+      background: rgba(0, 229, 255, 0.12);
+      border: 1px solid rgba(0, 229, 255, 0.3);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    .card h1 {
+      font-size: 26px;
+      line-height: 1.2;
+      margin-bottom: 8px;
+      background: linear-gradient(90deg, #ffffff, #00e5ff, #c084fc);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .subtitle {
+      font-size: 14px;
+      color: rgba(225, 234, 255, 0.78);
+      line-height: 1.5;
+      margin-bottom: 20px;
+    }
+    .models-preview {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+    .m-tag {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .m-tag.dragon { color: #ff6b4a; border-color: rgba(255, 107, 74, 0.35); }
+    .m-tag.butterfly { color: #e879f9; border-color: rgba(232, 121, 249, 0.35); }
+    .m-tag.earth { color: #38bdf8; border-color: rgba(56, 189, 248, 0.35); }
+
+    .section-title {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: rgba(255, 255, 255, 0.5);
+      margin-bottom: 10px;
+      font-weight: 700;
+    }
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+    .ctrl-box {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .ctrl-box .icon {
+      font-size: 20px;
+      margin-bottom: 4px;
+    }
+    .ctrl-box h3 {
+      font-size: 13.5px;
+      color: #ffffff;
+      margin-bottom: 4px;
+    }
+    .ctrl-box p {
+      font-size: 12px;
+      color: rgba(220, 230, 255, 0.72);
+      line-height: 1.4;
+    }
+    .note-box {
+      background: rgba(0, 229, 255, 0.07);
+      border-left: 3px solid #00e5ff;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      color: rgba(225, 240, 255, 0.85);
+      line-height: 1.45;
+      margin-bottom: 22px;
+    }
+    .action-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .btn-primary {
+      flex: 1;
+      min-width: 190px;
+      padding: 13px 18px;
+      border: none;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      color: #020612;
+      background: linear-gradient(135deg, #00e5ff, #38bdf8);
+      box-shadow: 0 8px 24px rgba(0, 229, 255, 0.35);
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .btn-primary:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 10px 28px rgba(0, 229, 255, 0.5);
+    }
+    .btn-secondary {
+      flex: 1;
+      min-width: 170px;
+      padding: 13px 16px;
+      border-radius: 12px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #e6f0ff;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      transition: background 0.2s ease;
+    }
+    .btn-secondary:hover {
+      background: rgba(255, 255, 255, 0.14);
+    }
+
+    #glb-input { display: none; }
+
+    @media (max-width: 640px) {
+      .controls-grid { grid-template-columns: 1fr; }
+      .card { padding: 20px 18px; }
+      .card h1 { font-size: 22px; }
+      #cam-pip { width: 124px; height: 88px; bottom: 72px; right: 12px; }
+      #model-bar { bottom: 14px; }
+      #hud-bottom { bottom: 68px; left: 12px; }
+      .gesture-status { max-width: calc(100vw - 156px); font-size: 11px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Three.js WebGL Canvas -->
+  <div id="webgl-container"></div>
+
+  <!-- Hidden Camera Video Element -->
+  <video id="cam-video" autoplay playsinline muted></video>
+
+  <!-- Camera + Hand Skeleton Preview -->
+  <div id="cam-pip">
+    <canvas id="pip-canvas"></canvas>
+    <div class="pip-label">Hand Tracking</div>
+  </div>
+
+  <!-- Top HUD -->
+  <div id="hud-top">
+    <div class="hud-group">
+      <div class="pill">
+        <span class="status-dot" id="state-dot"></span>
+        <span id="model-title">Dragon</span>
+      </div>
+    </div>
+    <div class="hud-group">
+      <button class="hud-btn" id="btn-pip">Cam Preview</button>
+      <button class="hud-btn" id="btn-load-glb" title="Load custom .glb 3D model">+ Load .GLB</button>
+      <button class="hud-btn" id="btn-help">? Instructions</button>
+    </div>
+  </div>
+
+  <!-- Model Switcher Bar -->
+  <div id="model-bar">
+    <button class="model-chip active" data-idx="0">Dragon</button>
+    <button class="model-chip" data-idx="1">Neon Butterfly</button>
+    <button class="model-chip" data-idx="2">Earth</button>
+  </div>
+
+  <!-- Bottom Left Status & Credit -->
+  <div id="hud-bottom">
+    <div class="gesture-status" id="gesture-text">Hold Fist (or Key '1' / Screen) to Explode &bull; Release to Morph</div>
+    <div class="credit">Created by <strong>Aman Gupta</strong></div>
+  </div>
+
+  <!-- Hidden .GLB File Loader (Optional Sketchfab .glb support) -->
+  <input type="file" id="glb-input" accept=".glb,.gltf" />
+
+  <!-- INSTRUCTIONS PAGE OVERLAY -->
+  <div id="instructions-overlay">
+    <div class="card">
+      <div class="badge">Interactive 3D Hand Gesture Experience &bull; By Aman Gupta</div>
+      <h1>3D Point-Cloud Particle Morph</h1>
+      <p class="subtitle">
+        Real-time 3D particle morphing inside a rotating wireframe cage, inspired by TouchDesigner point clouds &amp; powered by MediaPipe hand tracking.
+      </p>
+
+      <div class="models-preview">
+        <span class="m-tag dragon">1. Fire Dragon</span>
+        <span class="m-tag butterfly">2. Neon Butterfly</span>
+        <span class="m-tag earth">3. Earth (Seismic Globe)</span>
+      </div>
+
+      <div class="section-title">How to Control (Instructions)</div>
+      <div class="controls-grid">
+        <div class="ctrl-box">
+          <div class="icon">&#9994;</div>
+          <h3>Close Fist (Hold)</h3>
+          <p>Mutthi band karke hold karo &mdash; saare 3D particles noise ke saath explode aur spread honge.</p>
+        </div>
+        <div class="ctrl-box">
+          <div class="icon">&#9995;</div>
+          <h3>Open Palm (Release)</h3>
+          <p>Haath kholte hi particles smoothly agle 3D model (Dragon &rarr; Butterfly &rarr; Earth) mein morph ho jayenge.</p>
+        </div>
+        <div class="ctrl-box">
+          <div class="icon">&#128075;</div>
+          <h3>Move Hand Around</h3>
+          <p>Camera ke saamne haath left/right ya up/down hilane se 3D cube aur particle model rotate hoga.</p>
+        </div>
+        <div class="ctrl-box">
+          <div class="icon">&#9000;</div>
+          <h3>Key '1' / Touch Hold</h3>
+          <p>Bina camera ke bhi chala sakte ho: keyboard par <b>1</b> / <b>Space</b> (ya screen) hold karke chhodo.</p>
+        </div>
+      </div>
+
+      <div class="note-box">
+        <b>Tip:</b> Achhe hand tracking ke liye front camera par thodi roshni rakho. Agar tumne Sketchfab se koi <b>.GLB</b> 3D model download kiya hai, to upar <b>+ Load .GLB</b> button se use bhi point-cloud mein badal kar morph kar sakte ho!
+      </div>
+
+      <div class="action-row">
+        <button class="btn-primary" id="start-cam-btn">Start with Camera (Hand Gestures)</button>
+        <button class="btn-secondary" id="start-nocam-btn">Try Without Camera</button>
+      </div>
+      <div style="margin-top: 16px; text-align: center; font-size: 12px; color: rgba(220, 232, 255, 0.65);">
+        Creator: <strong style="color: #00e5ff;">Aman Gupta</strong>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 3D PARTICLE MORPHING ENGINE - CREATED BY AMAN GUPTA
+    // Models: Fire Dragon, Neon Butterfly, Earth (Seismic Globe) + Custom GLB
+    // =========================================================================
+
+    const PARTICLE_COUNT = (window.innerWidth < 768) ? 14000 : 22000;
+    const MODEL_NAMES = ['Dragon', 'Neon Butterfly', 'Earth'];
+
+    // --- 1. PROCEDURAL 3D POINT CLOUD GENERATORS ---
+
+    // Simple deterministic pseudo-random & 3D value noise for continents/details
+    function hash3(x, y, z) {
+      let n = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453123;
+      return n - Math.floor(n);
+    }
+
+    function noise3D(x, y, z) {
+      const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+      const fx = x - ix, fy = y - iy, fz = z - iz;
+      const ux = fx * fx * (3 - 2 * fx);
+      const uy = fy * fy * (3 - 2 * fy);
+      const uz = fz * fz * (3 - 2 * fz);
+
+      const n000 = hash3(ix, iy, iz),     n100 = hash3(ix+1, iy, iz);
+      const n010 = hash3(ix, iy+1, iz),   n110 = hash3(ix+1, iy+1, iz);
+      const n001 = hash3(ix, iy, iz+1),   n101 = hash3(ix+1, iy, iz+1);
+      const n011 = hash3(ix, iy+1, iz+1), n111 = hash3(ix+1, iy+1, iz+1);
+
+      const nx00 = n000 + (n100 - n000) * ux;
+      const nx10 = n010 + (n110 - n010) * ux;
+      const nx01 = n001 + (n101 - n001) * ux;
+      const nx11 = n011 + (n111 - n011) * ux;
+      const nxy0 = nx00 + (nx10 - nx00) * uy;
+      const nxy1 = nx01 + (nx11 - nx01) * uy;
+      return nxy0 + (nxy1 - nxy0) * uz;
+    }
+
+    function fbm3D(x, y, z) {
+      let val = 0, amp = 0.5, freq = 1.0;
+      for (let i = 0; i < 4; i++) {
+        val += amp * noise3D(x * freq, y * freq, z * freq);
+        freq *= 2.05;
+        amp *= 0.5;
+      }
+      return val;
+    }
+
+    // Helper: sample random point inside/on a tapered 3D tube along curve
+    function sampleTube(t, curveFn, radiusFn) {
+      const p = curveFn(t);
+      const p2 = curveFn(Math.min(1, t + 0.005));
+      const tx = p2[0] - p[0], ty = p2[1] - p[1], tz = p2[2] - p[2];
+      const len = Math.hypot(tx, ty, tz) || 1;
+      const dx = tx / len, dy = ty / len, dz = tz / len;
+
+      // Orthogonal basis
+      let upx = 0, upy = 1, upz = 0;
+      if (Math.abs(dy) > 0.9) { upx = 1; upy = 0; }
+      let bx = dy * upz - dz * upy;
+      let by = dz * upx - dx * upz;
+      let bz = dx * upy - dy * upx;
+      const bl = Math.hypot(bx, by, bz) || 1;
+      bx /= bl; by /= bl; bz /= bl;
+
+      const nx = by * dz - bz * dy;
+      const ny = bz * dx - bx * dz;
+      const nz = bx * dy - by * dx;
+
+      const angle = Math.random() * Math.PI * 2;
+      const r = radiusFn(t) * (0.75 + 0.25 * Math.sqrt(Math.random()));
+      const ca = Math.cos(angle), sa = Math.sin(angle);
+
+      return [
+        p[0] + (bx * ca + nx * sa) * r,
+        p[1] + (by * ca + ny * sa) * r,
+        p[2] + (bz * ca + nz * sa) * r
+      ];
+    }
+
+    // --- MODEL 0: 3D FIRE DRAGON (Drogon-inspired, crimson & fiery gold) ---
+    function createDragonCloud(count) {
+      const pos = new Float32Array(count * 3);
+      const col = new Float32Array(count * 3);
+
+      // Spine curve from head (t=0) through chest (t=0.35) to tail tip (t=1)
+      function spine(t) {
+        if (t < 0.22) {
+          // Arched neck & head
+          const u = t / 0.22;
+          return [
+            Math.sin(u * 1.4) * 0.12,
+            0.55 - u * 0.42 + Math.sin(u * Math.PI) * 0.22,
+            0.78 - u * 0.58
+          ];
+        } else {
+          // Torso & sweeping S-tail
+          const u = (t - 0.22) / 0.78;
+          return [
+            Math.sin(u * Math.PI * 1.65) * (0.14 + u * 0.42),
+            0.13 - Math.sin(u * Math.PI * 1.1) * 0.34 - u * 0.12,
+            0.20 - u * 1.38
+          ];
+        }
+      }
+
+      function spineRadius(t) {
+        if (t < 0.08) return 0.11 + t * 0.5;          // Head
+        if (t < 0.22) return 0.095 + (t - 0.08) * 0.2;// Neck
+        if (t < 0.42) return 0.17 * Math.sin(((t - 0.16) / 0.35) * Math.PI) + 0.07; // Chest
+        return Math.max(0.015, 0.16 * Math.pow(1 - (t - 0.4) / 0.65, 1.35)); // Tail
+      }
+
+      for (let i = 0; i < count; i++) {
+        const r = Math.random();
+        let x = 0, y = 0, z = 0;
+        let cr = 1.0, cg = 0.18, cb = 0.08;
+
+        if (r < 0.34) {
+          // Body, neck & sweeping tail
+          const t = Math.pow(Math.random(), 0.92);
+          [x, y, z] = sampleTube(t, spine, spineRadius);
+          // Dorsal fiery ridge highlight
+          const ridge = Math.random();
+          if (ridge < 0.14) {
+            y += spineRadius(t) * 0.95 + Math.random() * 0.07;
+            cr = 1.0; cg = 0.65; cb = 0.12;
+          } else {
+            const heat = 1.0 - t * 0.4;
+            cr = 0.92 + Math.random() * 0.08;
+            cg = 0.12 + heat * 0.18 * Math.random();
+            cb = 0.05 + Math.random() * 0.06;
+          }
+        } else if (r < 0.84) {
+          // Massive Spread Bat-like Dragon Wings (left & right)
+          const side = Math.random() < 0.5 ? 1 : -1;
+          const u = Math.pow(Math.random(), 0.72); // span out from shoulder (0..1)
+          const v = Math.random();                  // chord front-to-back (0..1)
+
+          // Wing arm arc
+          const span = 1.28;
+          const wx = side * (0.12 + u * span);
+          const armY = 0.18 + Math.sin(u * Math.PI * 0.78) * 0.62 - Math.pow(u, 2.2) * 0.18;
+          const armZ = 0.12 + Math.sin(u * Math.PI) * 0.18 - u * 0.35;
+
+          // Scalloped trailing edge between 4 wing fingers
+          const scallop = 0.12 * Math.abs(Math.sin(u * Math.PI * 4.0));
+          const chord = (0.72 * Math.sin(u * Math.PI * 0.88 + 0.15) + 0.15) * (1.0 - scallop * 0.7);
+
+          // Membrane drape backward & downward
+          x = wx + (Math.random() - 0.5) * 0.025;
+          y = armY - v * chord * 0.78 - Math.sin(v * Math.PI) * 0.08;
+          z = armZ - v * chord * 0.52 + Math.sin(u * 4.0) * 0.05;
+
+          // Highlight wing bones / finger ribs & leading edge
+          const isBone = v < 0.07 || Math.abs((u * 4) % 1 - 0.5) > 0.45;
+          if (isBone) {
+            cr = 1.0; cg = 0.48 + (1 - u) * 0.25; cb = 0.10;
+          } else {
+            cr = 0.82 + (1 - v) * 0.18;
+            cg = 0.07 + (1 - v) * 0.18;
+            cb = 0.04 + v * 0.05;
+          }
+        } else if (r < 0.93) {
+          // Sculpted Dragon Head, Snout, Jaw & Swept Horns
+          const sub = Math.random();
+          if (sub < 0.48) {
+            // Snout & skull
+            const u = Math.random();
+            x = (Math.random() - 0.5) * (0.20 * (1 - u * 0.55));
+            y = 0.56 + (Math.random() - 0.5) * (0.14 * (1 - u * 0.4)) - u * 0.06;
+            z = 0.76 + u * 0.36;
+            cr = 1.0; cg = 0.25; cb = 0.08;
+          } else if (sub < 0.78) {
+            // Two swept-back curved horns
+            const side = Math.random() < 0.5 ? 1 : -1;
+            const u = Math.random();
+            x = side * (0.07 + u * 0.14);
+            y = 0.64 + u * 0.22 + Math.sin(u * Math.PI) * 0.04;
+            z = 0.76 - u * 0.26;
+            cr = 1.0; cg = 0.78; cb = 0.28;
+          } else {
+            // Glowing ember eyes & fire sparks from mouth
+            if (Math.random() < 0.35) {
+              const side = Math.random() < 0.5 ? 1 : -1;
+              x = side * 0.085 + (Math.random() - 0.5) * 0.02;
+              y = 0.59 + (Math.random() - 0.5) * 0.02;
+              z = 0.88 + (Math.random() - 0.5) * 0.02;
+              cr = 1.0; cg = 0.95; cb = 0.45;
+            } else {
+              const u = Math.random();
+              x = (Math.random() - 0.5) * (0.06 + u * 0.22);
+              y = 0.49 - u * 0.08 + (Math.random() - 0.5) * (0.05 + u * 0.14);
+              z = 1.10 + u * 0.35;
+              cr = 1.0; cg = 0.55 + Math.random() * 0.4; cb = 0.1;
+            }
+          }
+        } else {
+          // Forelimbs & hind legs tucked in flight
+          const side = Math.random() < 0.5 ? 1 : -1;
+          const isFront = Math.random() < 0.55;
+          const u = Math.random();
+          if (isFront) {
+            x = side * (0.14 + Math.sin(u * Math.PI) * 0.12);
+            y = 0.05 - u * 0.32;
+            z = 0.26 - u * 0.16;
+          } else {
+            x = side * (0.13 + Math.sin(u * Math.PI) * 0.10);
+            y = -0.10 - u * 0.30;
+            z = -0.22 - u * 0.20;
+          }
+          x += (Math.random() - 0.5) * 0.06;
+          y += (Math.random() - 0.5) * 0.06;
+          z += (Math.random() - 0.5) * 0.06;
+          cr = 0.92; cg = 0.22; cb = 0.08;
+        }
+
+        // Normalize scale cleanly inside wireframe cube (<= 1.10 radius)
+        pos[i * 3]     = x * 0.78;
+        pos[i * 3 + 1] = y * 0.78;
+        pos[i * 3 + 2] = z * 0.78;
+        col[i * 3]     = cr;
+        col[i * 3 + 1] = cg;
+        col[i * 3 + 2] = cb;
+      }
+      return { pos, col };
+    }
+
+    // --- MODEL 1: 3D NEON BUTTERFLY (Electric Cyan, Magenta & Ultraviolet) ---
+    function createButterflyCloud(count) {
+      const pos = new Float32Array(count * 3);
+      const col = new Float32Array(count * 3);
+
+      for (let i = 0; i < count; i++) {
+        const r = Math.random();
+        let x = 0, y = 0, z = 0;
+        let cr = 0, cg = 0.9, cb = 1.0;
+
+        if (r < 0.88) {
+          // Temple Fay butterfly curve + rich interior fill & luminous veins
+          const t = Math.random() * Math.PI * 2;
+          const edgeBias = Math.random();
+          // Concentrate more points near outer wing rim and veins for crisp neon look
+          let fill;
+          if (edgeBias < 0.26) {
+            fill = 0.94 + Math.random() * 0.06; // Bright glowing border
+          } else if (edgeBias < 0.45) {
+            fill = Math.random();               // Veins
+          } else {
+            fill = Math.pow(Math.random(), 0.55);
+          }
+
+          const baseR = Math.exp(Math.cos(t)) - 2 * Math.cos(4 * t) - Math.pow(Math.sin(t / 12), 5);
+          const rad = Math.abs(baseR) * fill * 0.34;
+
+          // Classic butterfly orientation: wings spread on X, head up on Y
+          const rawX = Math.sin(t) * rad;
+          const rawY = Math.cos(t) * rad;
+
+          x = rawX;
+          y = rawY;
+          // Graceful 3D wing arch (dihedral V-angle + gentle wave)
+          const dist = Math.abs(x);
+          z = dist * 0.38 - Math.pow(dist, 2) * 0.14 + Math.sin(rawY * 3.0) * 0.06 + (Math.random() - 0.5) * 0.025;
+
+          // Neon color gradient: Cyan core -> Electric Violet -> Hot Magenta outer rim
+          const normDist = Math.min(1, Math.hypot(x, y) / 1.15);
+          const veinWave = Math.abs(Math.sin(t * 7.0));
+
+          if (fill > 0.93) {
+            // Crisp neon cyan/white outer glow
+            cr = 0.35 + normDist * 0.65;
+            cg = 0.92;
+            cb = 1.0;
+          } else if (veinWave > 0.92) {
+            // Bright magenta/cyan wing veins
+            cr = 0.95;
+            cg = 0.25 + (1 - normDist) * 0.55;
+            cb = 1.0;
+          } else {
+            // Smooth neon gradient
+            cr = 0.12 + normDist * 0.88;
+            cg = 0.85 * (1 - normDist * 0.75) + 0.12;
+            cb = 1.0;
+          }
+        } else if (r < 0.96) {
+          // Sleek Butterfly Thorax & Abdomen
+          const u = Math.random(); // 0..1 head to tail
+          const rad = 0.055 * Math.sin(u * Math.PI) + 0.015;
+          const a = Math.random() * Math.PI * 2;
+          x = Math.cos(a) * rad;
+          y = 0.36 - u * 0.82;
+          z = Math.sin(a) * rad + 0.02;
+          cr = 0.85; cg = 0.95; cb = 1.0;
+        } else {
+          // Two Curved Neon Antennae
+          const side = Math.random() < 0.5 ? 1 : -1;
+          const u = Math.random();
+          x = side * (0.02 + Math.pow(u, 1.3) * 0.24);
+          y = 0.34 + u * 0.36;
+          z = 0.03 + Math.sin(u * Math.PI) * 0.10;
+          cr = 0.0; cg = 1.0; cb = 0.95;
+        }
+
+        pos[i * 3]     = x * 0.92;
+        pos[i * 3 + 1] = y * 0.92;
+        pos[i * 3 + 2] = z * 0.92;
+        col[i * 3]     = cr;
+        col[i * 3 + 1] = cg;
+        col[i * 3 + 2] = cb;
+      }
+      return { pos, col };
+    }
+
+    // --- MODEL 2: 3D EARTH (Earthquakes Globe with Continents & Seismic Rings) ---
+    function createEarthCloud(count) {
+      const pos = new Float32Array(count * 3);
+      const col = new Float32Array(count * 3);
+      const R = 0.92;
+
+      // Key seismic / earthquake hotspots (lat, lon in degrees)
+      const quakes = [
+        [35, 139],   // Japan / Pacific Ring
+        [-33, -71],  // Chile
+        [37, -122],  // California
+        [28, 84],    // Himalayas
+        [-6, 107],   // Indonesia
+        [38, 35],    // Turkey / Mediterranean
+        [61, -150],  // Alaska
+        [-41, 174]   // New Zealand
+      ].map(([lat, lon]) => {
+        const phi = (90 - lat) * Math.PI / 180;
+        const theta = (lon + 180) * Math.PI / 180;
+        return [
+          -Math.sin(phi) * Math.cos(theta),
+          Math.cos(phi),
+          Math.sin(phi) * Math.sin(theta)
+        ];
+      });
+
+      const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+
+      for (let i = 0; i < count; i++) {
+        let x, y, z, cr, cg, cb;
+
+        if (i < count * 0.84) {
+          // Main Earth Sphere (Fibonacci distribution for ultra-clean globe)
+          const idx = i;
+          const total = Math.floor(count * 0.84);
+          const ny = 1 - (idx / (total - 1)) * 2;
+          const radiusAtY = Math.sqrt(Math.max(0, 1 - ny * ny));
+          const theta = goldenAngle * idx;
+          const nx = Math.cos(theta) * radiusAtY;
+          const nz = Math.sin(theta) * radiusAtY;
+
+          // Procedural realistic continents via 3D fBm noise
+          const n = fbm3D(nx * 2.15 + 3.1, ny * 2.15 + 1.7, nz * 2.15 + 5.2);
+          const absLat = Math.abs(ny);
+
+          let elev = 0;
+          if (absLat > 0.86 + (n - 0.5) * 0.08) {
+            // Polar ice caps
+            cr = 0.88; cg = 0.96; cb = 1.0;
+            elev = 0.01;
+          } else if (n > 0.51) {
+            // Continents (lush green to golden highland)
+            const h = (n - 0.51) / 0.49;
+            elev = 0.015 + h * 0.035;
+            cr = 0.14 + h * 0.65;
+            cg = 0.68 + h * 0.18;
+            cb = 0.28 + (1 - h) * 0.15;
+          } else {
+            // Deep glowing oceans
+            const d = n / 0.51;
+            cr = 0.03 + d * 0.08;
+            cg = 0.25 + d * 0.42;
+            cb = 0.72 + d * 0.28;
+          }
+
+          const rad = R + elev;
+          x = nx * rad;
+          y = ny * rad;
+          z = nz * rad;
+        } else if (i < count * 0.95) {
+          // Glowing Seismic / Earthquake Epicenter Rings on the globe!
+          const q = quakes[i % quakes.length];
+          // Build tangent basis around hotspot
+          let ux = 0, uy = 1, uz = 0;
+          if (Math.abs(q[1]) > 0.9) { ux = 1; uy = 0; }
+          let bx = q[1] * uz - q[2] * uy;
+          let by = q[2] * ux - q[0] * uz;
+          let bz = q[0] * uy - q[1] * ux;
+          const bl = Math.hypot(bx, by, bz) || 1;
+          bx /= bl; by /= bl; bz /= bl;
+          const tx = by * q[2] - bz * q[1];
+          const ty = bz * q[0] - bx * q[2];
+          const tz = bx * q[1] - by * q[0];
+
+          const ringTier = (i % 3) + 1;
+          const ang = Math.random() * Math.PI * 2;
+          const spread = ringTier * 0.055 + Math.random() * 0.012;
+          const px = q[0] + (bx * Math.cos(ang) + tx * Math.sin(ang)) * spread;
+          const py = q[1] + (by * Math.cos(ang) + ty * Math.sin(ang)) * spread;
+          const pz = q[2] + (bz * Math.cos(ang) + tz * Math.sin(ang)) * spread;
+          const pl = Math.hypot(px, py, pz) || 1;
+
+          const rad = R + 0.045 + (3 - ringTier) * 0.015;
+          x = (px / pl) * rad;
+          y = (py / pl) * rad;
+          z = (pz / pl) * rad;
+
+          // Bright seismic orange-red-yellow glow
+          cr = 1.0;
+          cg = ringTier === 1 ? 0.85 : (ringTier === 2 ? 0.42 : 0.16);
+          cb = 0.05;
+        } else {
+          // Thin Atmospheric Orbital Halo
+          const u = Math.random();
+          const v = Math.random();
+          const theta = u * 2.0 * Math.PI;
+          const phi = Math.acos(2.0 * v - 1.0);
+          const rad = R + 0.12 + Math.random() * 0.06;
+          x = rad * Math.sin(phi) * Math.cos(theta);
+          y = rad * Math.cos(phi);
+          z = rad * Math.sin(phi) * Math.sin(theta);
+          cr = 0.25; cg = 0.78; cb = 1.0;
+        }
+
+        pos[i * 3]     = x;
+        pos[i * 3 + 1] = y;
+        pos[i * 3 + 2] = z;
+        col[i * 3]     = cr;
+        col[i * 3 + 1] = cg;
+        col[i * 3 + 2] = cb;
+      }
+      return { pos, col };
+    }
+
+    // Build all 3 models upfront
+    const models = [
+      createDragonCloud(PARTICLE_COUNT),
+      createButterflyCloud(PARTICLE_COUNT),
+      createEarthCloud(PARTICLE_COUNT)
+    ];
+
+    // --- 2. THREE.JS SCENE & WIREFRAME CAGE SETUP ---
+
+    const container = document.getElementById('webgl-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x030408);
+
+    const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 0, 4.3);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    container.appendChild(renderer.domElement);
+
+    // Master rotating group containing both wireframe cage + point cloud
+    const rigGroup = new THREE.Group();
+    scene.add(rigGroup);
+
+    // Wireframe Box Cage (TouchDesigner style!)
+    const boxSize = 2.35;
+    const boxGeo = new THREE.BoxGeometry(boxSize, boxSize, boxSize);
+    const edgesGeo = new THREE.EdgesGeometry(boxGeo);
+    const edgesMat = new THREE.LineBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.26
+    });
+    const wireBox = new THREE.LineSegments(edgesGeo, edgesMat);
+    rigGroup.add(wireBox);
+
+    // 8 Small Constant White Spheres at the Cage Corners (exact TouchDesigner detail!)
+    const cornerGeo = new THREE.SphereGeometry(0.032, 12, 12);
+    const cornerMat = new THREE.MeshBasicMaterial({ color: 0xe0f7ff });
+    const half = boxSize / 2;
+    for (let sx of [-half, half]) {
+      for (let sy of [-half, half]) {
+        for (let sz of [-half, half]) {
+          const dot = new THREE.Mesh(cornerGeo, cornerMat);
+          dot.position.set(sx, sy, sz);
+          rigGroup.add(dot);
+        }
+      }
+    }
+
+    // --- 3. GPU PARTICLE SHADER MATERIAL ---
+
+    const geometry = new THREE.BufferGeometry();
+    const posA = new Float32Array(models[0].pos);
+    const colA = new Float32Array(models[0].col);
+    const posB = new Float32Array(models[1].pos);
+    const colB = new Float32Array(models[1].col);
+    const seeds = new Float32Array(PARTICLE_COUNT * 3);
+
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      // Unique explosion direction & randomness per particle
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const r = 0.6 + Math.random() * 1.4;
+      seeds[i * 3]     = Math.sin(phi) * Math.cos(theta) * r;
+      seeds[i * 3 + 1] = Math.cos(phi) * r;
+      seeds[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
+    }
+
+    geometry.setAttribute('position', new THREE.BufferAttribute(posA, 3));
+    geometry.setAttribute('aColorA', new THREE.BufferAttribute(colA, 3));
+    geometry.setAttribute('aPosB', new THREE.BufferAttribute(posB, 3));
+    geometry.setAttribute('aColorB', new THREE.BufferAttribute(colB, 3));
+    geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 3));
+
+    const uniforms = {
+      uTime: { value: 0 },
+      uMorph: { value: 0 },
+      uExplode: { value: 0 },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) }
+    };
+
+    const particleMaterial = new THREE.ShaderMaterial({
+      uniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+      vertexShader: `
+        attribute vec3 aColorA;
+        attribute vec3 aPosB;
+        attribute vec3 aColorB;
+        attribute vec3 aSeed;
+
+        uniform float uTime;
+        uniform float uMorph;
+        uniform float uExplode;
+        uniform float uPixelRatio;
+
+        varying vec3 vColor;
+        varying float vAlpha;
+
+        void main() {
+          // Smooth morph between Model A and Model B
+          float m = smoothstep(0.0, 1.0, uMorph);
+          vec3 basePos = mix(position, aPosB, m);
+          vec3 baseCol = mix(aColorA, aColorB, m);
+
+          // TouchDesigner-style turbulent 3D curl-like noise explosion
+          float t = uTime * 1.6;
+          vec3 wave = vec3(
+            sin(basePos.y * 4.2 + t + aSeed.x * 2.5),
+            cos(basePos.z * 4.2 + t * 1.1 + aSeed.y * 2.5),
+            sin(basePos.x * 4.2 - t * 0.9 + aSeed.z * 2.5)
+          );
+
+          // Subtle alive idle shimmer + dramatic explosion displacement
+          vec3 idleOffset = wave * 0.012;
+          vec3 explodeOffset = (aSeed * 1.15 + wave * 0.65) * uExplode;
+
+          vec3 finalPos = basePos + idleOffset + explodeOffset;
+
+          // Brighten slightly during explosion
+          vColor = baseCol + vec3(0.18, 0.22, 0.30) * uExplode * 0.65;
+          vAlpha = 0.88 - uExplode * 0.15;
+
+          vec4 mvPosition = modelViewMatrix * vec4(finalPos, 1.0);
+          gl_Position = projectionMatrix * mvPosition;
+
+          // Crisp point-sprite sizing scaled with depth
+          float size = (8.0 + uExplode * 4.0) * uPixelRatio;
+          gl_PointSize = clamp(size / -mvPosition.z, 1.8, 10.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vColor;
+        varying float vAlpha;
+
+        void main() {
+          vec2 c = gl_PointCoord - vec2(0.5);
+          float d = length(c);
+          if (d > 0.5) discard;
+
+          // Crisp glowing core without washing out colors
+          float strength = smoothstep(0.5, 0.08, d);
+          gl_FragColor = vec4(vColor * 1.15, strength * vAlpha);
+        }
+      `
+    });
+
+    const pointsMesh = new THREE.Points(geometry, particleMaterial);
+    rigGroup.add(pointsMesh);
+
+    // --- 4. MORPH & EXPLOSION STATE MACHINE (TOUCHDESIGNER CHOP LOGIC) ---
+
+    let currentIdx = 0;
+    let targetIdx = 0;
+    let isHoldingTrigger = false;
+    let explodeVal = 0.0;      // 0..1 (slow attack, quick release like TD Lag CHOP)
+    let morphProgress = 1.0;   // 0..1
+    let isMorphing = false;
+
+    const modelTitleEl = document.getElementById('model-title');
+    const stateDotEl = document.getElementById('state-dot');
+    const gestureTextEl = document.getElementById('gesture-text');
+    const modelBarEl = document.getElementById('model-bar');
+
+    function updateChips(idx) {
+      modelTitleEl.textContent = MODEL_NAMES[idx];
+      document.querySelectorAll('.model-chip').forEach((btn, i) => {
+        btn.classList.toggle('active', i === idx);
+      });
+    }
+
+    function triggerMorphTo(nextIdx) {
+      if (nextIdx === currentIdx && !isMorphing) return;
+
+      // Snapshot current displayed positions into posA/colA for seamless mid-air morphing
+      const curM = uniforms.uMorph.value;
+      const pA = geometry.attributes.position.array;
+      const cA = geometry.attributes.aColorA.array;
+      const pB = geometry.attributes.aPosB.array;
+      const cB = geometry.attributes.aColorB.array;
+
+      for (let i = 0; i < pA.length; i++) {
+        pA[i] = pA[i] + (pB[i] - pA[i]) * curM;
+        cA[i] = cA[i] + (cB[i] - cA[i]) * curM;
+      }
+
+      const nextModel = models[nextIdx];
+      pB.set(nextModel.pos);
+      cB.set(nextModel.col);
+
+      geometry.attributes.position.needsUpdate = true;
+      geometry.attributes.aColorA.needsUpdate = true;
+      geometry.attributes.aPosB.needsUpdate = true;
+      geometry.attributes.aColorB.needsUpdate = true;
+
+      currentIdx = nextIdx;
+      targetIdx = nextIdx;
+      morphProgress = 0.0;
+      uniforms.uMorph.value = 0.0;
+      isMorphing = true;
+      updateChips(nextIdx);
+    }
+
+    function onTriggerHoldStart(sourceLabel) {
+      if (!isHoldingTrigger) {
+        isHoldingTrigger = true;
+        stateDotEl.classList.add('exploding');
+        gestureTextEl.textContent = sourceLabel + ' — Exploding particles... Release to Morph!';
+      }
+    }
+
+    function onTriggerRelease() {
+      if (isHoldingTrigger) {
+        isHoldingTrigger = false;
+        stateDotEl.classList.remove('exploding');
+        const nextIdx = (currentIdx + 1) % models.length;
+        triggerMorphTo(nextIdx);
+        gestureTextEl.textContent = 'Morphing into ' + MODEL_NAMES[nextIdx] + '!';
+      }
+    }
+
+    // Clickable model chips
+    modelBarEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('.model-chip');
+      if (!btn) return;
+      const idx = parseInt(btn.dataset.idx, 10);
+      if (!isNaN(idx)) {
+        // Brief burst + morph
+        explodeVal = Math.max(explodeVal, 0.55);
+        triggerMorphTo(idx);
+      }
+    });
+
+    // Keyboard '1' or Space (exact TouchDesigner tutorial control!)
+    window.addEventListener('keydown', (e) => {
+      if ((e.key === '1' || e.code === 'Space') && !e.repeat) {
+        if (!document.getElementById('instructions-overlay').classList.contains('hidden')) return;
+        onTriggerHoldStart("Key '" + (e.key === ' ' ? 'Space' : '1') + "'");
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === '1' || e.code === 'Space') {
+        onTriggerRelease();
+      }
+    });
+
+    // Pointer/Touch Hold on canvas (for phone/mouse without camera)
+    let pointerDown = false;
+    let pointerStartX = 0, pointerStartY = 0;
+    let manualRotX = 0, manualRotY = 0;
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      pointerDown = true;
+      pointerStartX = e.clientX;
+      pointerStartY = e.clientY;
+      onTriggerHoldStart('Touch Hold');
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!pointerDown) return;
+      const dx = (e.clientX - pointerStartX) * 0.008;
+      const dy = (e.clientY - pointerStartY) * 0.008;
+      manualRotY += dx;
+      manualRotX += dy;
+      pointerStartX = e.clientX;
+      pointerStartY = e.clientY;
+    });
+    function endPointerHold() {
+      if (pointerDown) {
+        pointerDown = false;
+        onTriggerRelease();
+      }
+    }
+    window.addEventListener('pointerup', endPointerHold);
+    window.addEventListener('pointercancel', endPointerHold);
+    window.addEventListener('blur', () => {
+      endPointerHold();
+      onTriggerRelease();
+    });
+
+    // --- 5. OPTIONAL CUSTOM .GLB MODEL LOADER (FOR SKETCHFAB DOWNLOADS) ---
+
+    const glbInput = document.getElementById('glb-input');
+    document.getElementById('btn-load-glb').addEventListener('click', () => glbInput.click());
+
+    glbInput.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      gestureTextEl.textContent = 'Converting ' + file.name + ' into 3D Point Cloud...';
+      const url = URL.createObjectURL(file);
+      const loader = new THREE.GLTFLoader();
+
+      loader.load(url, (gltf) => {
+        const vertices = [];
+        const colors = [];
+        gltf.scene.updateMatrixWorld(true);
+
+        gltf.scene.traverse((child) => {
+          if (child.isMesh && child.geometry && child.geometry.attributes.position) {
+            const posAttr = child.geometry.attributes.position;
+            const colAttr = child.geometry.attributes.color;
+            const matCol = (child.material && child.material.color) ? child.material.color : new THREE.Color(0x00e5ff);
+            const v = new THREE.Vector3();
+
+            for (let i = 0; i < posAttr.count; i++) {
+              v.fromBufferAttribute(posAttr, i).applyMatrix4(child.matrixWorld);
+              vertices.push(v.x, v.y, v.z);
+              if (colAttr) {
+                colors.push(colAttr.getX(i), colAttr.getY(i), colAttr.getZ(i));
+              } else {
+                colors.push(matCol.r, matCol.g, matCol.b);
+              }
+            }
+          }
+        });
+
+        URL.revokeObjectURL(url);
+        const totalVerts = vertices.length / 3;
+        if (totalVerts < 10) {
+          gestureTextEl.textContent = 'Could not read mesh vertices from this .GLB file.';
+          return;
+        }
+
+        // Normalize bounding box to fit inside wireframe cube
+        let minX = Infinity, minY = Infinity, minZ = Infinity;
+        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+        for (let i = 0; i < totalVerts; i++) {
+          const vx = vertices[i*3], vy = vertices[i*3+1], vz = vertices[i*3+2];
+          if (vx < minX) minX = vx; if (vx > maxX) maxX = vx;
+          if (vy < minY) minY = vy; if (vy > maxY) maxY = vy;
+          if (vz < minZ) minZ = vz; if (vz > maxZ) maxZ = vz;
+        }
+        const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, cz = (minZ + maxZ) / 2;
+        const scale = 1.9 / (Math.max(maxX - minX, maxY - minY, maxZ - minZ) || 1);
+
+        const newPos = new Float32Array(PARTICLE_COUNT * 3);
+        const newCol = new Float32Array(PARTICLE_COUNT * 3);
+        for (let i = 0; i < PARTICLE_COUNT; i++) {
+          const srcIdx = Math.floor((i / PARTICLE_COUNT) * totalVerts);
+          newPos[i*3]   = (vertices[srcIdx*3]   - cx) * scale;
+          newPos[i*3+1] = (vertices[srcIdx*3+1] - cy) * scale;
+          newPos[i*3+2] = (vertices[srcIdx*3+2] - cz) * scale;
+          newCol[i*3]   = Math.min(1, colors[srcIdx*3]   * 1.2 + 0.1);
+          newCol[i*3+1] = Math.min(1, colors[srcIdx*3+1] * 1.2 + 0.1);
+          newCol[i*3+2] = Math.min(1, colors[srcIdx*3+2] * 1.2 + 0.1);
+        }
+
+        const label = file.name.replace(/\.(glb|gltf)$/i, '').slice(0, 14);
+        const newIdx = models.length;
+        models.push({ pos: newPos, col: newCol });
+        MODEL_NAMES.push(label);
+
+        const chip = document.createElement('button');
+        chip.className = 'model-chip';
+        chip.dataset.idx = newIdx;
+        chip.textContent = label;
+        modelBarEl.appendChild(chip);
+
+        explodeVal = 0.6;
+        triggerMorphTo(newIdx);
+        gestureTextEl.textContent = 'Loaded custom 3D model: ' + label;
+      }, undefined, () => {
+        gestureTextEl.textContent = 'Error loading .GLB file. Try another model.';
+      });
+    });
+
+    // --- 6. MEDIAPIPE HAND TRACKING ---
+
+    const camVideo = document.getElementById('cam-video');
+    const pipBox = document.getElementById('cam-pip');
+    const pipCanvas = document.getElementById('pip-canvas');
+    const pipCtx = pipCanvas.getContext('2d');
+
+    let handControlActive = false;
+    let targetRotX = 0.15;
+    let targetRotY = 0;
+    let targetZoom = 4.3;
+    let fistDetected = false;
+    let camStarted = false;
+
+    function isHandClosed(pts) {
+      const wrist = pts[0];
+      const tips = [8, 12, 16, 20];
+      const pips = [6, 10, 14, 18];
+      let openCount = 0;
+      for (let i = 0; i < 4; i++) {
+        const dTip = Math.hypot(pts[tips[i]].x - wrist.x, pts[tips[i]].y - wrist.y);
+        const dPip = Math.hypot(pts[pips[i]].x - wrist.x, pts[pips[i]].y - wrist.y);
+        if (dTip > dPip * 1.05) openCount++;
+      }
+      // Also allow Thumb+Index pinch as trigger
+      const pinchDist = Math.hypot(pts[4].x - pts[8].x, pts[4].y - pts[8].y);
+      const handSize = Math.hypot(pts[0].x - pts[9].x, pts[0].y - pts[9].y) || 0.2;
+      const isPinch = (pinchDist / handSize) < 0.34;
+      return (openCount <= 1) || isPinch;
+    }
+
+    function onHandResults(res) {
+      // Draw mini hand skeleton preview if visible
+      if (pipBox.style.display !== 'none') {
+        if (pipCanvas.width !== 320 || pipCanvas.height !== 214) {
+          pipCanvas.width = 320;
+          pipCanvas.height = 214;
+        }
+        pipCtx.save();
+        pipCtx.clearRect(0, 0, pipCanvas.width, pipCanvas.height);
+        if (res.image) {
+          pipCtx.globalAlpha = 0.55;
+          pipCtx.drawImage(res.image, 0, 0, pipCanvas.width, pipCanvas.height);
+          pipCtx.globalAlpha = 1.0;
+        }
+        if (res.multiHandLandmarks) {
+          for (const lm of res.multiHandLandmarks) {
+            pipCtx.shadowBlur = 8;
+            pipCtx.shadowColor = '#00fbff';
+            drawConnectors(pipCtx, lm, HAND_CONNECTIONS, { color: '#00d4ff', lineWidth: 2 });
+            drawLandmarks(pipCtx, lm, { color: '#ffffff', lineWidth: 1, radius: 2 });
+          }
+        }
+        pipCtx.restore();
+      }
+
+      if (res.multiHandLandmarks && res.multiHandLandmarks.length > 0) {
+        handControlActive = true;
+        const primary = res.multiHandLandmarks[0];
+        const palm = primary[9];
+
+        // Map palm position to smooth 3D rotation
+        targetRotY = (0.5 - palm.x) * 3.4;
+        targetRotX = (palm.y - 0.5) * 2.2;
+
+        // Two-hand zoom control
+        if (res.multiHandLandmarks.length === 2) {
+          const p1 = res.multiHandLandmarks[0][9];
+          const p2 = res.multiHandLandmarks[1][9];
+          const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+          targetZoom = THREE.MathUtils.clamp(5.6 - dist * 3.6, 2.7, 5.8);
+        }
+
+        // Check if any hand is closed (Fist/Pinch -> Explode; Open Palm -> Morph!)
+        let anyClosed = false;
+        for (const lm of res.multiHandLandmarks) {
+          if (isHandClosed(lm)) anyClosed = true;
+        }
+
+        if (anyClosed && !fistDetected) {
+          fistDetected = true;
+          onTriggerHoldStart('Fist Detected');
+        } else if (!anyClosed && fistDetected) {
+          fistDetected = false;
+          onTriggerRelease();
+        }
+      } else {
+        handControlActive = false;
+        if (fistDetected) {
+          fistDetected = false;
+          onTriggerRelease();
+        }
+      }
+    }
+
+    function startCameraTracking() {
+      if (camStarted) return;
+      camStarted = true;
+      pipBox.style.display = 'block';
+      gestureTextEl.textContent = 'Starting camera & hand tracking...';
+
+      try {
+        const hands = new Hands({
+          locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+        });
+        hands.setOptions({
+          maxNumHands: 2,
+          modelComplexity: 1,
+          minDetectionConfidence: 0.65,
+          minTrackingConfidence: 0.65
+        });
+        hands.onResults(onHandResults);
+
+        let isSendingFrame = false;
+        const mpCam = new Camera(camVideo, {
+          onFrame: async () => {
+            if (isSendingFrame || camVideo.readyState < 2) return;
+            isSendingFrame = true;
+            try {
+              await hands.send({ image: camVideo });
+            } catch (e) {
+              // ignore transient frame errors
+            } finally {
+              isSendingFrame = false;
+            }
+          },
+          facingMode: 'user',
+          width: 640,
+          height: 480
+        });
+
+        mpCam.start().then(() => {
+          gestureTextEl.textContent = 'Camera Ready! Close Fist to Explode, Open Palm to Morph.';
+        }).catch(() => {
+          pipBox.style.display = 'none';
+          gestureTextEl.textContent = 'Camera blocked. Hold Screen or Key "1" to Explode & Morph!';
+        });
+      } catch (err) {
+        pipBox.style.display = 'none';
+        gestureTextEl.textContent = 'Touch/Hold Screen or press Key "1" to Explode & Morph!';
+      }
+    }
+
+    // --- 7. INSTRUCTIONS OVERLAY & UI BUTTONS ---
+
+    const overlay = document.getElementById('instructions-overlay');
+    document.getElementById('start-cam-btn').addEventListener('click', () => {
+      overlay.classList.add('hidden');
+      startCameraTracking();
+    });
+    document.getElementById('start-nocam-btn').addEventListener('click', () => {
+      overlay.classList.add('hidden');
+      gestureTextEl.textContent = 'Hold Screen or Key "1" to Explode • Release to Morph!';
+    });
+    document.getElementById('btn-help').addEventListener('click', () => {
+      overlay.classList.remove('hidden');
+    });
+    document.getElementById('btn-pip').addEventListener('click', () => {
+      if (!camStarted) {
+        startCameraTracking();
+      } else {
+        pipBox.style.display = (pipBox.style.display === 'none') ? 'block' : 'none';
+      }
+    });
+
+    // --- 8. ANIMATION LOOP ---
+
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.getElapsedTime();
+
+      uniforms.uTime.value = elapsed;
+
+      // TouchDesigner Lag CHOP behavior: slow build-up on hold, snappy collapse on release
+      if (isHoldingTrigger) {
+        explodeVal += (1.0 - explodeVal) * Math.min(1, dt * 2.4);
+      } else {
+        explodeVal += (0.0 - explodeVal) * Math.min(1, dt * 5.2);
+      }
+      uniforms.uExplode.value = explodeVal;
+
+      // Smooth morph interpolation
+      if (isMorphing) {
+        morphProgress = Math.min(1.0, morphProgress + dt * 1.45);
+        uniforms.uMorph.value = morphProgress;
+        if (morphProgress >= 1.0) isMorphing = false;
+      }
+
+      // Smooth rotation: hand tracking OR gentle auto-rotation + manual drag
+      if (handControlActive) {
+        rigGroup.rotation.y += (targetRotY - rigGroup.rotation.y) * Math.min(1, dt * 5.0);
+        rigGroup.rotation.x += (targetRotX - rigGroup.rotation.x) * Math.min(1, dt * 5.0);
+      } else {
+        rigGroup.rotation.y += dt * 0.28 + manualRotY * 0.12;
+        rigGroup.rotation.x += (0.16 + manualRotX - rigGroup.rotation.x) * Math.min(1, dt * 3.0);
+        manualRotY *= 0.88;
+      }
+
+      // Smooth camera zoom
+      camera.position.z += (targetZoom - camera.position.z) * Math.min(1, dt * 4.0);
+
+      // Subtle wireframe glow pulse when exploding
+      edgesMat.opacity = 0.24 + explodeVal * 0.42;
+
+      renderer.render(scene, camera);
+    }
+
+    animate();
+
+    // Responsive resize
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      const pr = Math.min(window.devicePixelRatio, 2);
+      renderer.setPixelRatio(pr);
+      uniforms.uPixelRatio.value = pr;
+    });
+  </script>
+</body>
+</html>
