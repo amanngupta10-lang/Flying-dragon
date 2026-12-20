@@ -1,0 +1,1235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="author" content="Aman Gupta">
+  <title>AR 3D Hand Gesture Cube - Aman Gupta</title>
+
+  <!-- Three.js r160 ES Modules -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <!-- MediaPipe Hands -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+      color: #f4f7ff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Fullscreen Live Camera Layer */
+    #cam-video {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      object-fit: cover;
+      z-index: 1;
+      background: #000;
+    }
+    #cam-video.mirrored {
+      transform: scaleX(-1);
+    }
+
+    /* Fullscreen Hand Skeleton Overlay */
+    #hand-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    /* Fullscreen Transparent 3D WebGL Layer */
+    #webgl-container {
+      position: fixed;
+      inset: 0;
+      z-index: 3;
+      touch-action: none;
+    }
+
+    /* ONLY UI ELEMENT: Initial Instructions Page (completely hidden after Start) */
+    #instructions-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: radial-gradient(circle at top, rgba(12, 22, 46, 0.96), rgba(3, 5, 10, 0.99));
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      overflow-y: auto;
+      touch-action: pan-y;
+      -webkit-overflow-scrolling: touch;
+      transition: opacity 0.35s ease, visibility 0.35s ease;
+    }
+    #instructions-overlay.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .card {
+      width: 100%;
+      max-width: 600px;
+      background: rgba(10, 15, 28, 0.94);
+      border: 1px solid rgba(0, 229, 255, 0.28);
+      border-radius: 22px;
+      padding: 26px 22px;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.78), 0 0 40px rgba(0, 212, 255, 0.08);
+      max-height: 92vh;
+      overflow-y: auto;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: #00e5ff;
+      background: rgba(0, 229, 255, 0.12);
+      border: 1px solid rgba(0, 229, 255, 0.3);
+      padding: 4px 11px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    .card h1 {
+      font-size: 25px;
+      line-height: 1.2;
+      margin-bottom: 8px;
+      background: linear-gradient(90deg, #ffffff, #00e5ff, #c084fc);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .subtitle {
+      font-size: 13.5px;
+      color: rgba(225, 234, 255, 0.82);
+      line-height: 1.5;
+      margin-bottom: 16px;
+    }
+
+    .models-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-bottom: 18px;
+    }
+    .m-chip {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #dbeafe;
+    }
+
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .ctrl-box {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .ctrl-box h3 {
+      font-size: 13px;
+      color: #00e5ff;
+      margin-bottom: 4px;
+    }
+    .ctrl-box p {
+      font-size: 12px;
+      color: rgba(225, 235, 255, 0.8);
+      line-height: 1.42;
+    }
+
+    .load-status {
+      font-size: 12px;
+      color: #7dd3fc;
+      text-align: center;
+      margin-bottom: 12px;
+      min-height: 18px;
+    }
+
+    .action-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .btn-primary {
+      flex: 1.3;
+      min-width: 190px;
+      padding: 14px 18px;
+      border: none;
+      border-radius: 12px;
+      font-size: 14.5px;
+      font-weight: 700;
+      cursor: pointer;
+      color: #020612;
+      background: linear-gradient(135deg, #00e5ff, #38bdf8);
+      box-shadow: 0 8px 24px rgba(0, 229, 255, 0.35);
+      transition: transform 0.15s ease;
+    }
+    .btn-primary:active { transform: scale(0.98); }
+
+    .btn-secondary {
+      flex: 1;
+      min-width: 150px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #e6f0ff;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+
+    .creator-line {
+      margin-top: 16px;
+      text-align: center;
+      font-size: 12px;
+      color: rgba(220, 232, 255, 0.68);
+    }
+    .creator-line strong {
+      color: #00e5ff;
+    }
+
+    @media (max-width: 600px) {
+      .controls-grid { grid-template-columns: 1fr; }
+      .card { padding: 20px 16px; }
+      .card h1 { font-size: 21px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Clean Fullscreen AR Layers (ZERO buttons or HUD after Start) -->
+  <video id="cam-video" autoplay playsinline muted></video>
+  <canvas id="hand-canvas"></canvas>
+  <div id="webgl-container"></div>
+
+  <!-- ONLY Initial Instructions Page -->
+  <div id="instructions-overlay">
+    <div class="card">
+      <div class="badge">Live AR 3D Hand Gesture Experience</div>
+      <h1>AR 3D Hand Gesture Cube</h1>
+      <p class="subtitle">
+        Start दबाते ही पूरी स्क्रीन पर सिर्फ़ साफ़ लाइव कैमरा और 3D होलोग्राम क्यूब दिखेगा &mdash; कोई एक्स्ट्रा बटन नहीं। पूरा कंट्रोल सिर्फ़ आपके हाथों के जेस्चर से होगा।
+      </p>
+
+      <div class="models-list">
+        <span class="m-chip">1. Galaxy Collision</span>
+        <span class="m-chip">2. Ghidorah Dragon</span>
+        <span class="m-chip">3. Red Rose Bouquet</span>
+        <span class="m-chip">4. 9 mm 3D</span>
+      </div>
+
+      <div class="controls-grid">
+        <div class="ctrl-box">
+          <h3>&#129295; Left Hand: L-Pinch Size</h3>
+          <p>बाएँ हाथ (Left Hand) से <b>L-शेप</b> बनाकर अंगूठा और इंडेक्स उंगली खोलो-बंद करो &mdash; क्यूब और अंदर का 3D मॉडल एक साथ बड़ा-छोटा होगा।</p>
+        </div>
+        <div class="ctrl-box">
+          <h3>&#128075; Left Hand: Rotate &amp; Move</h3>
+          <p>खुले बाएँ हाथ (Open Left Hand) को क्लॉकवाइज/एंटी-क्लॉकवाइज घुमाओ या टिल्ट करो &mdash; पूरा 3D क्यूब स्मूदली घूमेगा।</p>
+        </div>
+        <div class="ctrl-box">
+          <h3>&#9994; Right Hand: Burst &amp; Change</h3>
+          <p>दाएँ हाथ (Right Hand) की मुट्ठी बंद करो तो पार्टिकल्स बर्स्ट होंगे; खोलते ही अगला 3D मॉडल आ जाएगा।</p>
+        </div>
+        <div class="ctrl-box">
+          <h3>&#9208; Hold / Freeze in Place</h3>
+          <p>बाएँ हाथ की पूरी मुट्ठी बंद कर लो (या हाथ हटाओ) &mdash; क्यूब और मॉडल ठीक वहीं लॉक/होल्ड रहेंगे।</p>
+        </div>
+      </div>
+
+      <div class="load-status" id="load-status">Loading 3D models (0/4)...</div>
+
+      <div class="action-row">
+        <button class="btn-primary" id="btn-start-back">Start Back Camera</button>
+        <button class="btn-secondary" id="btn-start-front">Start Front Camera</button>
+      </div>
+
+      <div class="creator-line">Created by <strong>Aman Gupta</strong></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    // =========================================================================
+    // FULLSCREEN ZERO-UI AR 3D HAND GESTURE ENGINE - CREATED BY AMAN GUPTA
+    // Enhanced Math:
+    //   - One Euro (1€) adaptive smoothing filters (zero jitter, fast response)
+    //   - Aspect-ratio-corrected 3D palm basis matrix + Quaternion SLERP
+    //   - Scale-invariant Left-Hand L-Pinch aperture (dist / palmRef)
+    //   - 3D curl-angle finger extension detection + hysteresis debounce
+    //   - Exact animated bounding-box tracking for galaxy.glb (stays strictly inside cube)
+    //   - Strict child scaling so every 3D model scales 1:1 with the cube
+    // =========================================================================
+
+    const BOX_SIZE = 2.30;
+    const HALF_BOX = BOX_SIZE * 0.5;        // 1.15
+    const MODEL_MAX_EXTENT = BOX_SIZE * 0.84; // 1.932 (strictly inside cube walls!)
+
+    // Precomputed exact [time_sec, centerX, centerY, centerZ, maxHalfExtent] for all 45 frames of assets/galaxy.glb
+    const GALAXY_FRAMES = [[0.0,-0.232,0.561,0.257,6.091],[0.455,-0.197,0.647,0.293,5.643],[0.909,-0.16,0.618,0.293,5.216],[1.364,-0.1,0.619,0.263,4.809],[1.818,-0.025,0.647,0.288,4.528],[2.273,0.032,0.663,0.312,4.508],[2.727,-0.113,0.564,0.333,4.429],[3.182,-0.466,0.43,0.346,4.348],[3.636,-0.551,0.293,0.381,4.208],[4.091,-0.585,-0.031,0.437,4.58],[4.545,-0.607,-0.414,0.378,5.042],[5.0,-0.673,-0.811,0.234,5.482],[5.455,-0.79,-1.021,0.089,5.914],[5.909,-0.882,-1.076,0.107,6.34],[6.364,-0.926,-1.151,0.099,6.79],[6.818,-0.98,-1.191,0.041,7.206],[7.273,-1.044,-1.234,0.02,7.594],[7.727,-1.116,-1.282,-0.016,7.956],[8.182,-1.195,-1.333,-0.071,8.296],[8.636,-1.281,-1.404,-0.131,8.615],[9.091,-1.341,-1.492,-0.186,8.949],[9.545,-1.407,-1.568,-0.171,9.266],[10.0,-1.478,-1.647,-0.129,9.568],[10.455,-1.555,-1.729,-0.148,9.857],[10.909,-1.636,-1.785,-0.171,10.134],[11.364,-1.72,-1.843,-0.196,10.4],[11.818,-1.809,-1.905,-0.223,10.657],[12.273,-1.901,-1.97,-0.274,10.905],[12.727,-1.995,-2.037,-0.33,11.145],[13.182,-2.093,-2.119,-0.39,11.378],[13.636,-2.193,-2.218,-0.454,11.604],[14.091,-2.296,-2.319,-0.521,11.824],[14.545,-2.4,-2.411,-0.592,12.039],[15.0,-2.507,-2.503,-0.667,12.248],[15.455,-2.615,-2.595,-0.764,12.453],[15.909,-2.725,-2.697,-0.827,12.654],[16.364,-2.836,-2.801,-0.892,12.851],[16.818,-2.949,-2.907,-0.948,13.182],[17.273,-3.064,-3.014,-0.983,13.573],[17.727,-3.184,-3.122,-1.019,13.959],[18.182,-3.31,-3.231,-1.057,14.339],[18.636,-3.437,-3.342,-1.097,14.715],[19.091,-3.565,-3.453,-1.137,15.086],[19.545,-3.694,-3.566,-1.179,15.452],[20.0,-3.824,-3.679,-1.223,15.814]];
+    const GALAXY_DURATION = GALAXY_FRAMES[GALAXY_FRAMES.length - 1][0];
+
+    const MODEL_FILES = [
+      {
+        path: 'assets/galaxy.glb',
+        isGalaxy: true,
+        fit: MODEL_MAX_EXTENT,
+        sparkPalette: [0x60a5fa, 0xa78bfa, 0x38bdf8, 0xffffff]
+      },
+      {
+        path: 'assets/ghidorah.glb',
+        isGalaxy: false,
+        fit: MODEL_MAX_EXTENT * 0.96,
+        sparkPalette: [0xfbbf24, 0xf59e0b, 0xffe066, 0xff8c00]
+      },
+      {
+        path: 'assets/rose.glb',
+        isGalaxy: false,
+        fit: MODEL_MAX_EXTENT * 0.90,
+        sparkPalette: [0xff2a55, 0xff6b8b, 0x22c55e, 0xffd1dc]
+      },
+      {
+        path: 'assets/model_9mm.glb',
+        isGalaxy: false,
+        fit: MODEL_MAX_EXTENT * 0.92,
+        sparkPalette: [0x38bdf8, 0xe2e8f0, 0x00f0ff, 0xffffff]
+      }
+    ];
+
+    const container = document.getElementById('webgl-container');
+    const camVideo = document.getElementById('cam-video');
+    const handCanvas = document.getElementById('hand-canvas');
+    const handCtx = handCanvas.getContext('2d');
+    const overlay = document.getElementById('instructions-overlay');
+    const loadStatusEl = document.getElementById('load-status');
+
+    // =========================================================================
+    // 1. ONE EURO (1€) ADAPTIVE LOW-PASS FILTER (ZERO JITTER + ZERO LAG)
+    // =========================================================================
+    class OneEuroFilter {
+      constructor(minCutoff = 1.2, beta = 0.4, dCutoff = 1.0) {
+        this.minCutoff = minCutoff;
+        this.beta = beta;
+        this.dCutoff = dCutoff;
+        this.xPrev = null;
+        this.dxPrev = 0;
+        this.tPrev = null;
+      }
+      _alpha(cutoff, dt) {
+        const tau = 1.0 / (2.0 * Math.PI * cutoff);
+        return 1.0 / (1.0 + tau / dt);
+      }
+      filter(x, tSec) {
+        if (this.tPrev === null || this.xPrev === null) {
+          this.xPrev = x;
+          this.dxPrev = 0;
+          this.tPrev = tSec;
+          return x;
+        }
+        const dt = Math.max(0.001, Math.min(0.1, tSec - this.tPrev));
+        const dx = (x - this.xPrev) / dt;
+        const aD = this._alpha(this.dCutoff, dt);
+        const edx = this.dxPrev + aD * (dx - this.dxPrev);
+        const cutoff = this.minCutoff + this.beta * Math.abs(edx);
+        const aX = this._alpha(cutoff, dt);
+        const xHat = this.xPrev + aX * (x - this.xPrev);
+        this.xPrev = xHat;
+        this.dxPrev = edx;
+        this.tPrev = tSec;
+        return xHat;
+      }
+      reset(x = null) {
+        this.xPrev = x;
+        this.dxPrev = 0;
+        this.tPrev = null;
+      }
+    }
+
+    const scaleFilter = new OneEuroFilter(1.15, 0.55, 1.0);
+    const posXFilter  = new OneEuroFilter(1.3, 0.45, 1.0);
+    const posYFilter  = new OneEuroFilter(1.3, 0.45, 1.0);
+
+    // =========================================================================
+    // 2. TRANSPARENT THREE.JS r160 SCENE + STUDIO PBR LIGHTING
+    // =========================================================================
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.05, 100);
+    camera.position.set(0, 0, 5.2);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'high-performance'
+    });
+    renderer.setClearColor(0x000000, 0);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.16;
+    container.appendChild(renderer.domElement);
+
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+
+    scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e1b4b, 0.95));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.85);
+    keyLight.position.set(4, 6, 6);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.05);
+    rimLight.position.set(-5, 2, -4);
+    scene.add(rimLight);
+
+    // =========================================================================
+    // 3. HOLOGRAPHIC WIREFRAME CUBE RIG (EVERY MODEL & PARTICLE IS A CHILD)
+    // =========================================================================
+    const cubeRig = new THREE.Group();
+    scene.add(cubeRig);
+
+    const boxGeo = new THREE.BoxGeometry(BOX_SIZE, BOX_SIZE, BOX_SIZE);
+    const edgesMat = new THREE.LineBasicMaterial({
+      color: 0x00f0ff,
+      transparent: true,
+      opacity: 0.72
+    });
+    const wireBox = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo), edgesMat);
+    cubeRig.add(wireBox);
+
+    // Translucent glass box sheen
+    const glassMat = new THREE.MeshBasicMaterial({
+      color: 0x00d8ff,
+      transparent: true,
+      opacity: 0.032,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    cubeRig.add(new THREE.Mesh(boxGeo, glassMat));
+
+    // 8 glowing corner dots
+    const cornerGeo = new THREE.SphereGeometry(0.036, 12, 12);
+    const cornerMat = new THREE.MeshBasicMaterial({ color: 0xcffafe });
+    for (const sx of [-HALF_BOX, HALF_BOX]) {
+      for (const sy of [-HALF_BOX, HALF_BOX]) {
+        for (const sz of [-HALF_BOX, HALF_BOX]) {
+          const dot = new THREE.Mesh(cornerGeo, cornerMat);
+          dot.position.set(sx, sy, sz);
+          cubeRig.add(dot);
+        }
+      }
+    }
+
+    // Parent group for all 3D models -> scales & rotates 100% locked with the cube
+    const modelGroup = new THREE.Group();
+    cubeRig.add(modelGroup);
+
+    // =========================================================================
+    // 4. CONTAINED MODEL-TINTED PARTICLE BURST SYSTEM (RIGHT HAND CLOSE/OPEN)
+    // =========================================================================
+    const SPARK_COUNT = 2600;
+    const sparkGeo = new THREE.BufferGeometry();
+    const sparkBase = new Float32Array(SPARK_COUNT * 3);
+    const sparkDir  = new Float32Array(SPARK_COUNT * 3);
+    const sparkPos  = new Float32Array(SPARK_COUNT * 3);
+    const sparkCol  = new Float32Array(SPARK_COUNT * 3);
+
+    for (let i = 0; i < SPARK_COUNT; i++) {
+      const u = Math.random(), v = Math.random();
+      const theta = u * Math.PI * 2;
+      const phi = Math.acos(2 * v - 1);
+      const r0 = 0.08 + Math.random() * 0.42;
+      const dx = Math.sin(phi) * Math.cos(theta);
+      const dy = Math.cos(phi);
+      const dz = Math.sin(phi) * Math.sin(theta);
+
+      sparkBase[i * 3]     = dx * r0;
+      sparkBase[i * 3 + 1] = dy * r0;
+      sparkBase[i * 3 + 2] = dz * r0;
+
+      // Keep bursting particles dramatically swirling inside cube boundaries!
+      const maxAxis = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) || 1;
+      const cubeWallDist = (HALF_BOX * 0.94) / maxAxis;
+      const travel = cubeWallDist * (0.45 + Math.random() * 0.52);
+
+      sparkDir[i * 3]     = dx * travel;
+      sparkDir[i * 3 + 1] = dy * travel;
+      sparkDir[i * 3 + 2] = dz * travel;
+
+      sparkPos[i * 3]     = sparkBase[i * 3];
+      sparkPos[i * 3 + 1] = sparkBase[i * 3 + 1];
+      sparkPos[i * 3 + 2] = sparkBase[i * 3 + 2];
+    }
+
+    sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+    sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
+
+    const sparkMat = new THREE.PointsMaterial({
+      size: 0.032,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    const sparkPoints = new THREE.Points(sparkGeo, sparkMat);
+    cubeRig.add(sparkPoints);
+
+    function applySparkPalette(hexColors) {
+      const c = new THREE.Color();
+      for (let i = 0; i < SPARK_COUNT; i++) {
+        c.setHex(hexColors[i % hexColors.length]);
+        sparkCol[i * 3]     = c.r;
+        sparkCol[i * 3 + 1] = c.g;
+        sparkCol[i * 3 + 2] = c.b;
+      }
+      sparkGeo.attributes.color.needsUpdate = true;
+    }
+    applySparkPalette(MODEL_FILES[0].sparkPalette);
+
+    // =========================================================================
+    // 5. EXACT MODEL BOUNDS & PRELOADING ALL 4 .GLB MODELS
+    // =========================================================================
+    const loader = new GLTFLoader();
+    const loadedModels = new Array(MODEL_FILES.length).fill(null);
+    const mixers = [];
+    let galaxyRootRef = null;
+    let galaxyPointsMat = null;
+    let galaxyActionRef = null;
+    let loadedCount = 0;
+    let currentIdx = -1;
+
+    function computeExactBounds(root) {
+      root.updateMatrixWorld(true);
+      const box = new THREE.Box3();
+      const v = new THREE.Vector3();
+      let foundVertex = false;
+
+      root.traverse((child) => {
+        if (!child.visible) return;
+        if (child.name && child.name.startsWith('Plane001')) return;
+        if ((child.isMesh || child.isPoints) && child.geometry && child.geometry.attributes.position) {
+          const posAttr = child.geometry.attributes.position;
+          const step = Math.max(1, Math.floor(posAttr.count / 12000));
+          if (child.isSkinnedMesh && child.skeleton) {
+            child.skeleton.update();
+            for (let i = 0; i < posAttr.count; i += step) {
+              v.fromBufferAttribute(posAttr, i);
+              child.applyBoneTransform(i, v);
+              v.applyMatrix4(child.matrixWorld);
+              if (Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)) {
+                box.expandByPoint(v);
+                foundVertex = true;
+              }
+            }
+          } else {
+            for (let i = 0; i < posAttr.count; i += step) {
+              v.fromBufferAttribute(posAttr, i).applyMatrix4(child.matrixWorld);
+              if (Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)) {
+                box.expandByPoint(v);
+                foundVertex = true;
+              }
+            }
+          }
+        }
+      });
+
+      if (!foundVertex) box.setFromObject(root);
+      return box;
+    }
+
+    function updateGalaxyFitFromTime(tSec) {
+      if (!galaxyRootRef) return;
+      const t = THREE.MathUtils.clamp(tSec, 0, GALAXY_DURATION);
+      let lo = 0;
+      for (let i = 0; i < GALAXY_FRAMES.length - 1; i++) {
+        if (t >= GALAXY_FRAMES[i][0] && t <= GALAXY_FRAMES[i + 1][0]) {
+          lo = i;
+          break;
+        }
+      }
+      const a = GALAXY_FRAMES[lo];
+      const b = GALAXY_FRAMES[Math.min(GALAXY_FRAMES.length - 1, lo + 1)];
+      const spanT = (b[0] - a[0]) || 1;
+      const alpha = THREE.MathUtils.clamp((t - a[0]) / spanT, 0, 1);
+
+      const cx = a[1] + (b[1] - a[1]) * alpha;
+      const cy = a[2] + (b[2] - a[2]) * alpha;
+      const cz = a[3] + (b[3] - a[3]) * alpha;
+      const halfExt = a[4] + (b[4] - a[4]) * alpha;
+
+      // Exact scale keeps 100% of all 30,000 stars strictly within [-1.00, +1.00] inside [-1.15, +1.15] cube!
+      const s = (HALF_BOX * 0.87) / Math.max(halfExt, 0.001);
+      galaxyRootRef.scale.setScalar(s);
+      galaxyRootRef.position.set(-cx * s, -cy * s, -cz * s);
+    }
+
+    function showModel(idx) {
+      if (!loadedModels[idx]) return;
+      loadedModels.forEach((m, i) => {
+        if (m) m.visible = (i === idx);
+      });
+      currentIdx = idx;
+      applySparkPalette(MODEL_FILES[idx].sparkPalette);
+    }
+
+    function nextLoadedIndex(fromIdx) {
+      const n = loadedModels.length;
+      for (let step = 1; step <= n; step++) {
+        const c = (fromIdx + step) % n;
+        if (loadedModels[c]) return c;
+      }
+      return fromIdx;
+    }
+
+    MODEL_FILES.forEach((cfg, idx) => {
+      loader.load(
+        cfg.path,
+        (gltf) => {
+          const root = gltf.scene;
+
+          root.traverse((child) => {
+            // Ensure stray ground plane in 9_mm.glb is always hidden even on raw GLB
+            if (child.name && child.name.startsWith('Plane001')) {
+              child.visible = false;
+            }
+            if (child.isSkinnedMesh) {
+              child.frustumCulled = false;
+              if (child.skeleton) child.skeleton.update();
+            }
+            if (child.isPoints) {
+              child.frustumCulled = false;
+              if (child.material) {
+                child.material.size = 0.028;
+                child.material.sizeAttenuation = true;
+                child.material.transparent = true;
+                child.material.opacity = 0.94;
+                child.material.depthWrite = false;
+                child.material.blending = THREE.AdditiveBlending;
+                child.material.needsUpdate = true;
+                if (cfg.isGalaxy) galaxyPointsMat = child.material;
+              }
+            }
+          });
+
+          const wrapper = new THREE.Group();
+          wrapper.add(root);
+          wrapper.visible = false;
+
+          if (cfg.isGalaxy) {
+            galaxyRootRef = root;
+            if (gltf.animations && gltf.animations.length > 0) {
+              const mixer = new THREE.AnimationMixer(root);
+              const action = mixer.clipAction(gltf.animations[0]);
+              action.setLoop(THREE.LoopPingPong, Infinity);
+              action.play();
+              galaxyActionRef = action;
+              mixers.push(mixer);
+            }
+            updateGalaxyFitFromTime(0);
+          } else {
+            const box = computeExactBounds(root);
+            const size = new THREE.Vector3();
+            const center = new THREE.Vector3();
+            box.getSize(size);
+            box.getCenter(center);
+
+            const maxDim = Math.max(size.x, size.y, size.z) || 1;
+            const scale = cfg.fit / maxDim;
+
+            root.scale.setScalar(scale);
+            root.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+
+            if (gltf.animations && gltf.animations.length > 0) {
+              const mixer = new THREE.AnimationMixer(root);
+              gltf.animations.forEach((clip) => mixer.clipAction(clip).play());
+              mixers.push(mixer);
+            }
+          }
+
+          loadedModels[idx] = wrapper;
+          modelGroup.add(wrapper);
+
+          loadedCount++;
+          if (currentIdx === -1) showModel(idx);
+          loadStatusEl.textContent = (loadedCount === MODEL_FILES.length)
+            ? 'All 4 HD 3D models ready! Tap Start below.'
+            : `Loading 3D models (${loadedCount}/${MODEL_FILES.length})...`;
+        },
+        undefined,
+        (err) => {
+          console.error('Failed to load', cfg.path, err);
+          loadedCount++;
+          loadStatusEl.textContent = `Loaded ${loadedCount}/${MODEL_FILES.length} (check assets folder)`;
+        }
+      );
+    });
+
+    // =========================================================================
+    // 6. CUBE TRANSFORM STATE (EXACT QUATERNION + ONE EURO FILTERED)
+    // =========================================================================
+    let isMirrored = false;
+
+    let currentScale = 1.0;
+    let targetScale  = 1.0;
+    const MIN_SCALE = 0.36;
+    const MAX_SCALE = 2.25;
+
+    let currentPosX = 0, currentPosY = 0;
+    let targetPosX  = 0, targetPosY  = 0;
+
+    // Quaternion state (zero gimbal lock, zero 180° flips!)
+    const currentQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.18, 0.0, 0.0));
+    const targetQuat  = currentQuat.clone();
+    cubeRig.quaternion.copy(currentQuat);
+
+    // Anchor state for smooth relative rotation & scaling (zero jump on hand entry!)
+    let leftMode = 'IDLE'; // 'IDLE' | 'SCALE' | 'ROTATE' | 'HOLD'
+    let leftModeCandidate = 'IDLE';
+    let leftCandidateCount = 0;
+
+    let anchorPalmQuat = new THREE.Quaternion();
+    let anchorCubeQuat = new THREE.Quaternion();
+    let anchorPalmX = 0, anchorPalmY = 0;
+    let anchorCubeX = 0, anchorCubeY = 0;
+
+    // Right hand state machine (Close Fist = Burst & Hold | Open Palm = Change Model)
+    let rightMode = 'IDLE'; // 'IDLE' | 'OPEN' | 'BURST'
+    let rightModeCandidate = 'IDLE';
+    let rightCandidateCount = 0;
+    let burstStartMs = 0;
+    let lastMorphMs = 0;
+    let explodeVal = 0.0;
+    let isBurstActive = false;
+
+    // =========================================================================
+    // 7. ENHANCED 3D ASPECT-CORRECTED HAND GEOMETRY MATHEMATICS
+    // =========================================================================
+    const _vA = new THREE.Vector3();
+    const _vB = new THREE.Vector3();
+    const _vUp = new THREE.Vector3();
+    const _vAcross = new THREE.Vector3();
+    const _vNormal = new THREE.Vector3();
+    const _vOrthoX = new THREE.Vector3();
+    const _basisMat = new THREE.Matrix4();
+    const _deltaQuat = new THREE.Quaternion();
+    const _identityQuat = new THREE.Quaternion();
+    const _scaledDeltaQuat = new THREE.Quaternion();
+
+    function getAspectLandmarks(rawLm) {
+      const vw = camVideo.videoWidth || window.innerWidth || 1;
+      const vh = camVideo.videoHeight || window.innerHeight || 1;
+      const aspect = vw / vh;
+      const out = new Array(21);
+      for (let i = 0; i < 21; i++) {
+        const lx = isMirrored ? (1.0 - rawLm[i].x) : rawLm[i].x;
+        out[i] = {
+          x: lx * aspect,
+          y: rawLm[i].y,
+          z: (rawLm[i].z || 0) * aspect,
+          nx: lx,
+          ny: rawLm[i].y
+        };
+      }
+      return out;
+    }
+
+    function dist3(a, b) {
+      return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    }
+
+    function fingerExtensionMetrics(pts, mcpIdx, pipIdx, dipIdx, tipIdx, palmRef) {
+      const wrist = pts[0];
+      const mcp = pts[mcpIdx];
+      const pip = pts[pipIdx];
+      const dip = pts[dipIdx];
+      const tip = pts[tipIdx];
+
+      // 3D cosine straightness between proximal segment (mcp->pip) and distal segment (pip->tip)
+      const v1x = pip.x - mcp.x, v1y = pip.y - mcp.y, v1z = pip.z - mcp.z;
+      const v2x = tip.x - pip.x, v2y = tip.y - pip.y, v2z = tip.z - pip.z;
+      const l1 = Math.hypot(v1x, v1y, v1z) || 1e-6;
+      const l2 = Math.hypot(v2x, v2y, v2z) || 1e-6;
+      const straightCos = (v1x * v2x + v1y * v2y + v1z * v2z) / (l1 * l2);
+
+      // Tip-to-wrist vs PIP-to-wrist ratio
+      const wristRatio = dist3(tip, wrist) / (dist3(pip, wrist) || 1e-6);
+      const mcpReach   = dist3(tip, mcp) / (palmRef || 1e-6);
+
+      const extended = (straightCos > 0.36 && wristRatio > 1.09 && mcpReach > 0.56);
+      const curled   = (straightCos < 0.25 || wristRatio < 1.06 || mcpReach < 0.48);
+
+      return { extended, curled, straightCos, wristRatio, mcpReach };
+    }
+
+    function getPalmReferenceSize(pts) {
+      return (dist3(pts[0], pts[9]) + dist3(pts[5], pts[17])) * 0.5;
+    }
+
+    function computePalmQuaternion(pts) {
+      // Orthonormal 3D basis from wrist (0), index MCP (5), middle MCP (9), pinky MCP (17)
+      _vUp.set(pts[9].x - pts[0].x, -(pts[9].y - pts[0].y), -(pts[9].z - pts[0].z)).normalize();
+      _vAcross.set(pts[17].x - pts[5].x, -(pts[17].y - pts[5].y), -(pts[17].z - pts[5].z)).normalize();
+
+      // Guarantee perpendicular right-handed basis (works for palm-up, palm-down, front or back!)
+      _vNormal.crossVectors(_vAcross, _vUp);
+      if (_vNormal.lengthSq() < 1e-6) return new THREE.Quaternion();
+      _vNormal.normalize();
+
+      _vOrthoX.crossVectors(_vUp, _vNormal).normalize();
+      _basisMat.makeBasis(_vOrthoX, _vUp, _vNormal);
+
+      return new THREE.Quaternion().setFromRotationMatrix(_basisMat);
+    }
+
+    function classifyLeftGesture(pts, prevMode) {
+      const palmRef = getPalmReferenceSize(pts);
+      const idx = fingerExtensionMetrics(pts, 5, 6, 7, 8, palmRef);
+      const mid = fingerExtensionMetrics(pts, 9, 10, 11, 12, palmRef);
+      const rng = fingerExtensionMetrics(pts, 13, 14, 15, 16, palmRef);
+      const pnk = fingerExtensionMetrics(pts, 17, 18, 19, 20, palmRef);
+
+      const extOthers = (mid.extended ? 1 : 0) + (rng.extended ? 1 : 0) + (pnk.extended ? 1 : 0);
+      const curledOthers = (mid.curled ? 1 : 0) + (rng.curled ? 1 : 0) + (pnk.curled ? 1 : 0);
+      const pinchRatio = dist3(pts[4], pts[8]) / (palmRef || 1e-6);
+
+      // Open hand (>=2 of middle/ring/pinky clearly open, or middle+ring+index open) -> ROTATE & MOVE
+      if (extOthers >= 2 && (idx.extended || extOthers === 3)) {
+        return { mode: 'ROTATE', pinchRatio, palmRef };
+      }
+
+      // L-Pinch Scale Mode:
+      //   - Entry: middle, ring & pinky curled while index is lifted OR thumb-index clearly pinched out
+      //   - Hysteresis: once in 'SCALE', keep pinching smoothly all the way to closed pinch!
+      if (curledOthers >= 2 && !mid.extended && !rng.extended && !pnk.extended) {
+        const thumbSpread = dist3(pts[4], pts[5]) / (palmRef || 1e-6);
+        const idxOut = idx.mcpReach > 0.56 || idx.wristRatio > 1.12;
+        const isLPose = idxOut && (pinchRatio > 0.35 || thumbSpread > 0.40);
+        if (isLPose || (prevMode === 'SCALE' && (idx.mcpReach > 0.38 || pinchRatio < 0.78))) {
+          return { mode: 'SCALE', pinchRatio, palmRef };
+        }
+        // All 4 fingers tightly curled into palm (full fist) -> HOLD / FREEZE Cube!
+        if (idx.curled && curledOthers === 3) {
+          return { mode: 'HOLD', pinchRatio, palmRef };
+        }
+      }
+
+      return { mode: prevMode === 'ROTATE' && extOthers >= 1 ? 'ROTATE' : 'HOLD', pinchRatio, palmRef };
+    }
+
+    function classifyRightGesture(pts, prevMode) {
+      const palmRef = getPalmReferenceSize(pts);
+      const idx = fingerExtensionMetrics(pts, 5, 6, 7, 8, palmRef);
+      const mid = fingerExtensionMetrics(pts, 9, 10, 11, 12, palmRef);
+      const rng = fingerExtensionMetrics(pts, 13, 14, 15, 16, palmRef);
+      const pnk = fingerExtensionMetrics(pts, 17, 18, 19, 20, palmRef);
+
+      const extCount = (idx.extended ? 1 : 0) + (mid.extended ? 1 : 0) + (rng.extended ? 1 : 0) + (pnk.extended ? 1 : 0);
+      const curledCount = (idx.curled ? 1 : 0) + (mid.curled ? 1 : 0) + (rng.curled ? 1 : 0) + (pnk.curled ? 1 : 0);
+
+      // Right Hand Fist (Burst & Hold particles!)
+      if (curledCount >= 3 && extCount === 0) return 'BURST';
+      // Right Hand Open Palm (Change model!)
+      if (extCount >= 3 && curledCount <= 1) return 'OPEN';
+      return prevMode;
+    }
+
+    // =========================================================================
+    // 8. MEDIAPIPE HAND TRACKING LOOP (WITH CLEAN HANDEDNESS + DEBOUNCE)
+    // =========================================================================
+    let camRunning = false;
+    let handsModel = null;
+    let isProcessingFrame = false;
+
+    function syncHandCanvasSize() {
+      if (handCanvas.width !== window.innerWidth || handCanvas.height !== window.innerHeight) {
+        handCanvas.width = window.innerWidth;
+        handCanvas.height = window.innerHeight;
+      }
+    }
+    syncHandCanvasSize();
+
+    function drawSubtleSkeleton(rawLm, color) {
+      const w = handCanvas.width;
+      const h = handCanvas.height;
+      const pts = rawLm.map((p) => ({
+        x: (isMirrored ? (1.0 - p.x) : p.x) * w,
+        y: p.y * h
+      }));
+
+      handCtx.save();
+      handCtx.lineWidth = 2.0;
+      handCtx.strokeStyle = color;
+      handCtx.shadowBlur = 8;
+      handCtx.shadowColor = color;
+      handCtx.beginPath();
+      for (const [a, b] of HAND_CONNECTIONS) {
+        handCtx.moveTo(pts[a].x, pts[a].y);
+        handCtx.lineTo(pts[b].x, pts[b].y);
+      }
+      handCtx.stroke();
+
+      handCtx.fillStyle = 'rgba(255,255,255,0.88)';
+      for (const pt of pts) {
+        handCtx.beginPath();
+        handCtx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
+        handCtx.fill();
+      }
+      handCtx.restore();
+    }
+
+    function onHandResults(res) {
+      syncHandCanvasSize();
+      handCtx.clearRect(0, 0, handCanvas.width, handCanvas.height);
+
+      const tSec = performance.now() * 0.001;
+      let leftLmRaw = null;
+      let rightLmRaw = null;
+
+      if (res.multiHandLandmarks && res.multiHandedness) {
+        for (let i = 0; i < res.multiHandLandmarks.length; i++) {
+          const handInfo = res.multiHandedness[i];
+          if (!handInfo || (handInfo.score !== undefined && handInfo.score < 0.70)) continue;
+
+          // MediaPipe assumes mirrored input; raw unmirrored video flips label for user's real hands:
+          // rawLabel === 'Right' -> physical LEFT Hand | rawLabel === 'Left' -> physical RIGHT Hand
+          const isPhysicalLeft = (handInfo.label === 'Right');
+          if (isPhysicalLeft && !leftLmRaw) {
+            leftLmRaw = res.multiHandLandmarks[i];
+          } else if (!isPhysicalLeft && !rightLmRaw) {
+            rightLmRaw = res.multiHandLandmarks[i];
+          }
+        }
+      }
+
+      // --- HANDLE LEFT HAND (ALL CUBE MOVEMENT, ROTATION, L-PINCH SIZE & HOLD) ---
+      if (leftLmRaw) {
+        const pts = getAspectLandmarks(leftLmRaw);
+        const resL = classifyLeftGesture(pts, leftMode);
+
+        // 3-frame debounce so modes never flicker/glitch
+        if (resL.mode !== leftMode) {
+          if (resL.mode === leftModeCandidate) {
+            leftCandidateCount++;
+            if (leftCandidateCount >= 3) {
+              leftMode = resL.mode;
+              leftCandidateCount = 0;
+
+              if (leftMode === 'ROTATE') {
+                anchorPalmQuat.copy(computePalmQuaternion(pts));
+                anchorCubeQuat.copy(targetQuat);
+                anchorPalmX = pts[9].nx;
+                anchorPalmY = pts[9].ny;
+                anchorCubeX = targetPosX;
+                anchorCubeY = targetPosY;
+              } else if (leftMode === 'SCALE') {
+                scaleFilter.reset(targetScale);
+              }
+            }
+          } else {
+            leftModeCandidate = resL.mode;
+            leftCandidateCount = 1;
+          }
+        } else {
+          leftCandidateCount = 0;
+        }
+
+        // Color-coded ultra-subtle skeleton hint (cyan = cube, gold = L-scale, soft white = hold)
+        const lColor = (leftMode === 'SCALE')
+          ? 'rgba(0, 255, 195, 0.78)'
+          : (leftMode === 'HOLD' ? 'rgba(255, 255, 255, 0.45)' : 'rgba(0, 229, 255, 0.72)');
+        drawSubtleSkeleton(leftLmRaw, lColor);
+
+        // Apply active Left Hand mode (NEVER mix scale & rotate jitter!)
+        if (leftMode === 'SCALE') {
+          // L-Pinch ratio [0.24 (closed pinch) .. 1.38 (wide L)] -> [MIN_SCALE .. MAX_SCALE]
+          const normPinch = THREE.MathUtils.clamp((resL.pinchRatio - 0.24) / (1.38 - 0.24), 0, 1);
+          const rawScale = MIN_SCALE + normPinch * (MAX_SCALE - MIN_SCALE);
+          targetScale = scaleFilter.filter(rawScale, tSec);
+        } else if (leftMode === 'ROTATE') {
+          // True 3D delta quaternion rotation (clockwise/anticlockwise + full tilt, ZERO gimbal lock!)
+          const palmQuat = computePalmQuaternion(pts);
+          _deltaQuat.copy(palmQuat).multiply(anchorPalmQuat.clone().invert());
+
+          // Smooth amplified twist (1.35x sensitivity so comfortable wrist turn rotates cube generously)
+          _scaledDeltaQuat.copy(_identityQuat).slerp(_deltaQuat, 1.35);
+          targetQuat.copy(_scaledDeltaQuat).multiply(anchorCubeQuat).normalize();
+
+          // Gentle hand translation follow (clamped inside screen safe area)
+          const rawX = anchorCubeX + (pts[9].nx - anchorPalmX) * 2.8;
+          const rawY = anchorCubeY + (anchorPalmY - pts[9].ny) * 2.0;
+          targetPosX = posXFilter.filter(THREE.MathUtils.clamp(rawX, -1.35, 1.35), tSec);
+          targetPosY = posYFilter.filter(THREE.MathUtils.clamp(rawY, -0.95, 0.95), tSec);
+        }
+        // If leftMode === 'HOLD': do nothing -> cube & model stay strictly FROZEN right where they are!
+      } else {
+        // No Left Hand visible -> keep cube cleanly HELD in its exact last pose!
+        leftMode = 'IDLE';
+        leftCandidateCount = 0;
+        posXFilter.reset(targetPosX);
+        posYFilter.reset(targetPosY);
+      }
+
+      // --- HANDLE RIGHT HAND (ONLY BURST PARTICLES & CHANGE MODEL + HOLD) ---
+      if (rightLmRaw) {
+        const ptsR = getAspectLandmarks(rightLmRaw);
+        const modeR = classifyRightGesture(ptsR, rightMode);
+
+        if (modeR !== rightMode) {
+          if (modeR === rightModeCandidate) {
+            rightCandidateCount++;
+            if (rightCandidateCount >= 3) {
+              const prevR = rightMode;
+              rightMode = modeR;
+              rightCandidateCount = 0;
+              const nowMs = performance.now();
+
+              if (rightMode === 'BURST') {
+                isBurstActive = true;
+                burstStartMs = nowMs;
+              } else if (rightMode === 'OPEN') {
+                // Only switch model when cleanly opening FROM a held closed fist!
+                if (prevR === 'BURST' && (nowMs - burstStartMs >= 140) && (nowMs - lastMorphMs >= 600) && currentIdx !== -1) {
+                  lastMorphMs = nowMs;
+                  showModel(nextLoadedIndex(currentIdx));
+                }
+                isBurstActive = false;
+              }
+            }
+          } else {
+            rightModeCandidate = modeR;
+            rightCandidateCount = 1;
+          }
+        } else {
+          rightCandidateCount = 0;
+        }
+
+        const rColor = (rightMode === 'BURST')
+          ? 'rgba(255, 145, 0, 0.80)'
+          : 'rgba(192, 132, 252, 0.72)';
+        drawSubtleSkeleton(rightLmRaw, rColor);
+      } else {
+        rightCandidateCount = 0;
+        // Note: if Right Hand leaves frame while burst is held, keep it held there smoothly!
+      }
+    }
+
+    // =========================================================================
+    // 9. CAMERA STARTUP (BACK OR FRONT)
+    // =========================================================================
+    async function startCamera(facingMode) {
+      if (camRunning) return;
+      camRunning = true;
+
+      isMirrored = (facingMode === 'user');
+      camVideo.classList.toggle('mirrored', isMirrored);
+      overlay.classList.add('hidden');
+
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: facingMode },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+      } catch (e) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          isMirrored = true;
+          camVideo.classList.add('mirrored');
+        } catch (err2) {
+          console.warn('Camera unavailable:', err2);
+          return;
+        }
+      }
+
+      camVideo.srcObject = stream;
+      await camVideo.play();
+
+      handsModel = new Hands({
+        locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+      });
+      handsModel.setOptions({
+        maxNumHands: 2,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.70,
+        minTrackingConfidence: 0.70
+      });
+      handsModel.onResults(onHandResults);
+
+      async function frameLoop() {
+        if (camVideo.readyState >= 2 && !isProcessingFrame) {
+          isProcessingFrame = true;
+          try {
+            await handsModel.send({ image: camVideo });
+          } catch (err) {
+            // Ignore transient frame drop
+          } finally {
+            isProcessingFrame = false;
+          }
+        }
+        requestAnimationFrame(frameLoop);
+      }
+      frameLoop();
+    }
+
+    document.getElementById('btn-start-back').addEventListener('click', () => startCamera('environment'));
+    document.getElementById('btn-start-front').addEventListener('click', () => startCamera('user'));
+
+    // Silent fallback interactions for testing without camera (no visible UI)
+    let pointerDown = false, lastX = 0, lastY = 0;
+    const _dragQ = new THREE.Quaternion();
+    const _axisY = new THREE.Vector3(0, 1, 0);
+    const _axisX = new THREE.Vector3(1, 0, 0);
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      pointerDown = true; lastX = e.clientX; lastY = e.clientY;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!pointerDown) return;
+      _dragQ.setFromAxisAngle(_axisY, (e.clientX - lastX) * 0.008);
+      targetQuat.premultiply(_dragQ);
+      _dragQ.setFromAxisAngle(_axisX, (e.clientY - lastY) * 0.008);
+      targetQuat.premultiply(_dragQ).normalize();
+      lastX = e.clientX; lastY = e.clientY;
+    });
+    window.addEventListener('pointerup', () => { pointerDown = false; });
+    renderer.domElement.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      targetScale = THREE.MathUtils.clamp(targetScale - e.deltaY * 0.0012, MIN_SCALE, MAX_SCALE);
+    }, { passive: false });
+    window.addEventListener('keydown', (e) => {
+      if ((e.key === '1' || e.code === 'Space') && !e.repeat && overlay.classList.contains('hidden')) {
+        isBurstActive = true;
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      if ((e.key === '1' || e.code === 'Space') && isBurstActive) {
+        isBurstActive = false;
+        if (currentIdx !== -1) showModel(nextLoadedIndex(currentIdx));
+      }
+    });
+
+    // =========================================================================
+    // 10. FRAME-RATE INDEPENDENT ULTRA-SMOOTH 60 FPS RENDER LOOP
+    // =========================================================================
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.getElapsedTime();
+
+      // Exponential smoothing factors (1 - exp(-k*dt)) -> identical feel on 60Hz, 90Hz & 120Hz!
+      const kScale = 1.0 - Math.exp(-10.0 * dt);
+      const kPos   = 1.0 - Math.exp(-9.0  * dt);
+      const kRot   = 1.0 - Math.exp(-11.0 * dt);
+
+      // Update animations & keep galaxy.glb strictly fitted inside cube every single frame
+      for (const m of mixers) m.update(dt);
+      if (galaxyActionRef && currentIdx === 0) {
+        updateGalaxyFitFromTime(galaxyActionRef.time);
+      }
+
+      // Keep galaxy stars proportional & readable when cube scales up/down
+      if (galaxyPointsMat) {
+        galaxyPointsMat.size = THREE.MathUtils.clamp(0.026 * currentScale, 0.014, 0.048);
+      }
+
+      // Particle burst & model dissolve transition (strictly inside cube walls!)
+      const burstRate = isBurstActive ? 6.2 : 7.5;
+      const kBurst = 1.0 - Math.exp(-burstRate * dt);
+      const targetBurst = isBurstActive ? 1.0 : 0.0;
+      explodeVal += (targetBurst - explodeVal) * kBurst;
+      if (Math.abs(explodeVal - targetBurst) < 0.002) explodeVal = targetBurst;
+
+      // Model shrinks smoothly into the bursting particle storm & reforms on open
+      const modelPulse = Math.max(0.001, 1.0 - THREE.MathUtils.smoothstep(explodeVal, 0.0, 0.85));
+      modelGroup.scale.setScalar(modelPulse);
+      modelGroup.visible = (modelPulse > 0.02);
+
+      sparkMat.opacity = explodeVal * 0.96;
+      sparkMat.size = THREE.MathUtils.clamp(0.032 * currentScale, 0.018, 0.060);
+      sparkPoints.visible = (explodeVal > 0.01);
+
+      if (sparkPoints.visible) {
+        const arr = sparkGeo.attributes.position.array;
+        const swirlAmt = 0.055 * explodeVal;
+        for (let i = 0; i < SPARK_COUNT; i++) {
+          const i3 = i * 3;
+          const phase = elapsed * 2.8 + i * 0.017;
+          // Strictly clamped inside cube interior [-1.09, +1.09]
+          const px = sparkBase[i3]     + sparkDir[i3]     * explodeVal + Math.sin(phase) * swirlAmt;
+          const py = sparkBase[i3 + 1] + sparkDir[i3 + 1] * explodeVal + Math.cos(phase) * swirlAmt;
+          const pz = sparkBase[i3 + 2] + sparkDir[i3 + 2] * explodeVal;
+          arr[i3]     = THREE.MathUtils.clamp(px, -HALF_BOX * 0.95, HALF_BOX * 0.95);
+          arr[i3 + 1] = THREE.MathUtils.clamp(py, -HALF_BOX * 0.95, HALF_BOX * 0.95);
+          arr[i3 + 2] = THREE.MathUtils.clamp(pz, -HALF_BOX * 0.95, HALF_BOX * 0.95);
+        }
+        sparkGeo.attributes.position.needsUpdate = true;
+      }
+
+      // Smoothly apply cube scale, position & quaternion (ALL models inherit 1:1 automatically!)
+      currentScale += (targetScale - currentScale) * kScale;
+      cubeRig.scale.setScalar(currentScale);
+
+      currentPosX += (targetPosX - currentPosX) * kPos;
+      currentPosY += (targetPosY - currentPosY) * kPos;
+      cubeRig.position.set(currentPosX, currentPosY, 0);
+
+      currentQuat.slerp(targetQuat, kRot);
+      cubeRig.quaternion.copy(currentQuat);
+
+      // Subtle cube edge glow pulse during particle burst
+      edgesMat.opacity = 0.68 + explodeVal * 0.32;
+      glassMat.opacity = 0.032 + explodeVal * 0.045;
+
+      renderer.render(scene, camera);
+    }
+
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      syncHandCanvasSize();
+    });
+  </script>
+</body>
+</html>
